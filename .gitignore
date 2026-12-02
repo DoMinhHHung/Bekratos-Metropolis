@@ -1,13 +1,27 @@
-# Rust / Bevy project ignores
+# Generated Rust build output
 /target/
+/debug/
+**/*.rs.bk
+*.pdb
+rustc-ice-*.txt
+**/mutants.out*/
+
+# IDE / OS
 .vscode/
 .idea/
 .DS_Store
+Thumbs.db
+
+# Local secrets
 .env
 .env.*
 !.env.example
+
+# Generated game data
 /cache/
 /saves/
 /logs/
+
+# Profiling / crash dumps
 *.profraw
 *.dmp
