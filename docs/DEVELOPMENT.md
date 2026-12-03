@@ -4,8 +4,10 @@
 
 - Channel: stable (see `rust-toolchain.toml`)
 - Components: rustfmt, clippy
-- Declared MSRV (`rust-version` in Cargo.toml): 1.85
-- Bevy 0.19 may require a newer stable in practice; use a current stable toolchain.
+- Declared MSRV (`rust-version` in Cargo.toml): 1.95
+  (matches Bevy 0.19.1 package metadata: `rust-version = "1.95.0"`)
+- CI installs and selects the current stable toolchain; MSRV is the minimum
+  version the dependency graph claims to support.
 
 ## Linux prerequisites (Debian/Ubuntu)
 
