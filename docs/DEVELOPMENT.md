@@ -1,6 +1,8 @@
 # Development workflow
 
-Run: cargo fmt --all -- --check; cargo clippy --all-targets --all-features -- -D warnings; cargo test --locked; cargo check --locked.
+Run: cargo fmt --all -- --check; cargo clippy --locked --all-targets --all-features -- -D warnings; cargo test --locked; cargo check --locked.
+
+Linux build prerequisites (Debian/Ubuntu): a C toolchain, pkg-config, libasound2-dev, libudev-dev and libwayland-dev.
 
 1. Read AGENTS.md, milestone spec and relevant architecture/ADR docs.
 2. Use a focused branch and one coherent task per PR.
