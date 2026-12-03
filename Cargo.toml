@@ -3,16 +3,11 @@ name = "bekratos-metropolis"
 version = "0.1.0"
 edition = "2024"
 license = "Apache-2.0"
+rust-version = "1.85"
 
 [dependencies]
-bevy = "0.19"
+bevy = { version = "0.19", features = ["zstd_c"] }
 
-[profile.dev]
-opt-level = 1
-
-[profile.dev.package."*"]
-opt-level = 0
-
-[profile.release]
-codegen-units = 1
-lto = "thin"
+# Build profiles intentionally use Cargo defaults for M00.
+# Previous non-default settings (dev opt-level, release lto/codegen-units)
+# were unmeasured and have been removed. Revisit only with evidence.
