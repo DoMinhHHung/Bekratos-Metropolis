@@ -16,10 +16,9 @@ sudo apt-get update
 sudo apt-get install -y --no-install-recommends \
   build-essential pkg-config \
   libasound2-dev \
-  libudev-dev
+  libudev-dev \
+  libwayland-dev
 ```
-
-`libwayland-dev` is not required for the current M00 configuration on CI.
 
 Desktop is the only platform verified for M00. Windows and macOS are not yet verified.
 
