@@ -18,6 +18,11 @@ use bevy::window::{PresentMode, WindowResolution};
 #[derive(Resource, Debug, Clone, Default)]
 pub struct DesktopConfig {
     pub window: WindowConfig,
+    /// Reserved for measured render settings (M01 config boundary).
+    #[expect(
+        dead_code,
+        reason = "intentional M01 config boundary; reserved for measured render settings in later milestones"
+    )]
     pub render: RenderConfig,
     pub input: InputConfig,
     pub diagnostics: DiagnosticsConfig,
@@ -68,10 +73,6 @@ impl WindowConfig {
 /// Kept deliberately minimal. No MSAA, shadow, or quality overrides are applied
 /// yet; those require measured evidence (later milestones).
 #[derive(Debug, Clone, Default)]
-#[expect(
-    dead_code,
-    reason = "intentional M01 config boundary; fields reserved for measured render settings in later milestones"
-)]
 pub struct RenderConfig {
     // Intentionally empty for M01-A–C. Placeholder for future measured settings.
 }
