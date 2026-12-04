@@ -6,7 +6,8 @@
 - Components: rustfmt, clippy
 - Declared MSRV (`rust-version` in Cargo.toml): 1.95
   (matches Bevy 0.19.1 package metadata: `rust-version = "1.95.0"`)
-- CI runs both a floating-stable quality job and a dedicated MSRV job on 1.95.0.
+- CI runs both a floating-stable quality job and a dedicated MSRV job on 1.95.0
+  with explicit `cargo +1.95.0` overrides (not `rustup default`).
 - Transitive dependency `parlance` is pinned to 0.1.1 in Cargo.lock because
   0.1.2 requires Rust 1.96.
 
@@ -37,8 +38,15 @@ MSRV verification (must pass on 1.95.0):
 
 ```bash
 rustup toolchain install 1.95.0 --profile minimal
-rustup run 1.95.0 cargo check --locked
-rustup run 1.95.0 cargo test --locked
+rustc +1.95.0 --version | grep -F "rustc 1.95.0 "
+cargo +1.95.0 check --locked
+cargo +1.95.0 test --locked
+```
+
+Security gate (RustSec):
+
+```bash
+bash scripts/security-gate.sh Cargo.lock .github/audit-informational-baseline.txt
 ```
 
 ## Notes
@@ -47,4 +55,4 @@ rustup run 1.95.0 cargo test --locked
 - Do not claim gameplay or functional coverage from the empty test suite.
 - Keep changes scoped to the active milestone. Read AGENTS.md and the relevant milestone specification before implementing.
 - Grok reports evidence; Claude reviews the exact PR head; the owner decides merge.
-- Residual security finding F-02 (RUSTSEC-2026-0344 / ruzstd) remains open; see PR discussion.
+- F-02 (RUSTSEC-2026-0344 / ruzstd) is remediated: the `zstd_rust` Bevy feature path is not enabled; only `zstd_c` is used for KTX2 Zstandard. The security gate must remain green.

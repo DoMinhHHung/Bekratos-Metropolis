@@ -1,7 +1,8 @@
 name: Security
 
-# PROPOSAL - do not merge until F-02 (RUSTSEC-2026-0344) is genuinely remediated,
-# otherwise this job is (correctly) red. No advisory is ignored anywhere in this file.
+# Fail-closed RustSec gate. Any vulnerability fails. New informational
+# advisories not listed in the reviewed baseline also fail. No advisory
+# ignores or severity filters are permitted (enforced by scripts/security-gate.sh).
 on:
   push:
     branches: [main]
