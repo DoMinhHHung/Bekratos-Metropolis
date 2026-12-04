@@ -30,12 +30,10 @@ pub fn build_app() -> App {
 pub fn build_app_with_config(config: DesktopConfig) -> App {
     let mut app = App::new();
 
-    app.add_plugins(
-        DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(config.window.to_window()),
-            ..default()
-        }),
-    );
+    app.add_plugins(DefaultPlugins.set(WindowPlugin {
+        primary_window: Some(config.window.to_window()),
+        ..default()
+    }));
 
     // Project plugins. Keep the list short and ordered for readability.
     app.add_plugins(DesktopInputPlugin {
@@ -83,7 +81,9 @@ mod tests {
         app.update();
 
         assert!(
-            app.world().get_resource::<crate::input::ActionState>().is_some(),
+            app.world()
+                .get_resource::<crate::input::ActionState>()
+                .is_some(),
             "DesktopInputPlugin must insert ActionState"
         );
     }

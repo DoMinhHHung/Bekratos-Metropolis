@@ -121,12 +121,7 @@ fn map_desktop_input(
 
     if flags.keyboard_enabled {
         if let Some(ref keyboard) = keyboard {
-            apply_key(
-                keyboard,
-                map.exit,
-                DesktopAction::RequestExit,
-                &mut state,
-            );
+            apply_key(keyboard, map.exit, DesktopAction::RequestExit, &mut state);
         }
     }
 
@@ -199,10 +194,7 @@ pub mod mapping {
     }
 
     /// Return the logical action for a mouse button according to the supplied map.
-    pub fn action_for_mouse(
-        map: &DesktopInputMap,
-        button: MouseButton,
-    ) -> Option<DesktopAction> {
+    pub fn action_for_mouse(map: &DesktopInputMap, button: MouseButton) -> Option<DesktopAction> {
         if button == map.primary_pointer {
             Some(DesktopAction::PrimaryPointer)
         } else if button == map.secondary_pointer {
@@ -215,8 +207,8 @@ pub mod mapping {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use super::mapping::{action_for_key, action_for_mouse};
+    use super::*;
 
     #[test]
     fn default_map_binds_escape_to_exit() {
@@ -315,10 +307,11 @@ mod tests {
     #[test]
     fn disabled_keyboard_flag_skips_key_mapping() {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins).add_plugins(DesktopInputPlugin {
-            keyboard_enabled: false,
-            mouse_enabled: true,
-        });
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(DesktopInputPlugin {
+                keyboard_enabled: false,
+                mouse_enabled: true,
+            });
 
         app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<ButtonInput<MouseButton>>();
