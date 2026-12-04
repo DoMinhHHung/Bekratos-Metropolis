@@ -12,7 +12,10 @@ use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowResolution};
 
 /// Top-level desktop configuration applied at application construction.
-#[derive(Debug, Clone)]
+///
+/// Inserted as a Bevy [`Resource`] by the composition root so runtime systems
+/// (and tests) can inspect the active settings.
+#[derive(Resource, Debug, Clone)]
 pub struct DesktopConfig {
     pub window: WindowConfig,
     pub render: RenderConfig,
@@ -36,7 +39,7 @@ impl Default for DesktopConfig {
 pub struct WindowConfig {
     /// Window title shown by the OS.
     pub title: String,
-    /// Initial logical resolution (width, height).
+    /// Initial physical resolution (width, height) passed to [`WindowResolution::new`].
     pub resolution: (u32, u32),
     /// Whether the window can be resized by the user.
     pub resizable: bool,

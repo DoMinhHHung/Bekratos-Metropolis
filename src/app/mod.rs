@@ -30,12 +30,24 @@ pub fn build_app() -> App {
 pub fn build_app_with_config(config: DesktopConfig) -> App {
     let mut app = App::new();
 
+    // Desktop-only: windowing / rendering. Not exercised by headless unit tests.
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(config.window.to_window()),
         ..default()
     }));
 
-    // Project plugins. Keep the list short and ordered for readability.
+    // Project-owned composition that is safe to unit-test without a display.
+    configure_project(&mut app, config);
+
+    app
+}
+
+/// Register project plugins, startup systems and the config resource.
+///
+/// Extracted so headless tests can exercise the same insertion path that
+/// production uses, without constructing `DefaultPlugins` (which requires a
+/// display / GPU in normal CI environments).
+fn configure_project(app: &mut App, config: DesktopConfig) {
     app.add_plugins(DesktopInputPlugin {
         keyboard_enabled: config.input.keyboard_enabled,
         mouse_enabled: config.input.mouse_enabled,
@@ -48,8 +60,6 @@ pub fn build_app_with_config(config: DesktopConfig) -> App {
     // Store the applied config as a resource so later systems (and tests)
     // can inspect the active settings without re-deriving them.
     app.insert_resource(config);
-
-    app
 }
 
 /// Spawn the initial 3D camera. Behaviour matches the pre-M01 main.rs.
@@ -60,24 +70,23 @@ fn setup_camera(mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::WindowConfig;
 
-    /// Construct a minimal headless app that still exercises our composition
-    /// path without opening a window or touching a GPU.
+    /// Headless composition using the same project-owned path as production.
     ///
-    /// We deliberately avoid `DefaultPlugins` here so the test stays free of
-    /// windowing / rendering requirements.
-    fn headless_composition_app() -> App {
+    /// Does **not** construct `DefaultPlugins` / a real window. Coverage is
+    /// limited to `configure_project` (input plugin + config resource + camera
+    /// startup registration).
+    fn headless_project_app(config: DesktopConfig) -> App {
         let mut app = App::new();
-        app.add_plugins((MinimalPlugins, DesktopInputPlugin::default()));
-        app.insert_resource(DesktopConfig::default());
+        app.add_plugins(MinimalPlugins);
+        configure_project(&mut app, config);
         app
     }
 
     #[test]
     fn app_composition_constructs_without_window() {
-        // Building the headless composition must not panic and must register
-        // the desktop input plugin resources.
-        let mut app = headless_composition_app();
+        let mut app = headless_project_app(DesktopConfig::default());
         app.update();
 
         assert!(
@@ -86,19 +95,32 @@ mod tests {
                 .is_some(),
             "DesktopInputPlugin must insert ActionState"
         );
+        assert!(
+            app.world().get_resource::<DesktopConfig>().is_some(),
+            "configure_project must insert DesktopConfig"
+        );
     }
 
     #[test]
-    fn build_app_with_config_inserts_config_resource() {
-        // We cannot fully run DefaultPlugins headlessly in CI without a
-        // display, so we only verify that the config path itself is correct
-        // by constructing the resource side of the composition.
-        let cfg = DesktopConfig::default();
-        let mut app = App::new();
-        app.insert_resource(cfg.clone());
+    fn configure_project_inserts_supplied_config_resource() {
+        // Exercises the actual insertion path used by build_app_with_config
+        // (via configure_project). Does not claim to cover DefaultPlugins.
+        let cfg = DesktopConfig {
+            window: WindowConfig {
+                title: "test-title".to_string(),
+                resolution: (800, 600),
+                ..WindowConfig::default()
+            },
+            ..DesktopConfig::default()
+        };
+
+        let mut app = headless_project_app(cfg.clone());
+        app.update();
 
         let stored = app.world().resource::<DesktopConfig>();
-        assert_eq!(stored.window.title, cfg.window.title);
-        assert_eq!(stored.window.resolution, cfg.window.resolution);
+        assert_eq!(stored.window.title, "test-title");
+        assert_eq!(stored.window.resolution, (800, 600));
+        assert!(stored.input.keyboard_enabled);
+        assert!(!stored.diagnostics.enabled);
     }
 }

@@ -210,6 +210,16 @@ mod tests {
     use super::mapping::{action_for_key, action_for_mouse};
     use super::*;
 
+    /// MinimalPlugins does not run Bevy's InputPlugin lifecycle, so raw
+    /// `ButtonInput` edge sets are not cleared automatically between frames.
+    /// Tests that simulate multi-frame press/release must call `clear()` on
+    /// the resource (or clear edges explicitly) before the next simulated
+    /// frame, matching what the real input systems would do.
+    fn seed_raw_input(app: &mut App) {
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+    }
+
     #[test]
     fn default_map_binds_escape_to_exit() {
         let map = DesktopInputMap::default();
@@ -257,12 +267,8 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(DesktopInputPlugin::default());
+        seed_raw_input(&mut app);
 
-        // Seed raw input resources that MinimalPlugins does not provide.
-        app.init_resource::<ButtonInput<KeyCode>>();
-        app.init_resource::<ButtonInput<MouseButton>>();
-
-        // Simulate Escape just pressed.
         {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keyboard.press(KeyCode::Escape);
@@ -281,11 +287,9 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(DesktopInputPlugin::default());
+        seed_raw_input(&mut app);
 
-        app.init_resource::<ButtonInput<KeyCode>>();
-        app.init_resource::<ButtonInput<MouseButton>>();
-
-        // Press then release across two frames so just_released is observed.
+        // Frame 1: press
         {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keyboard.press(KeyCode::Escape);
@@ -293,15 +297,43 @@ mod tests {
         app.update();
 
         {
+            let state = app.world().resource::<ActionState>();
+            assert!(state.just_pressed(DesktopAction::RequestExit));
+            assert!(state.pressed(DesktopAction::RequestExit));
+        }
+
+        // Between frames: clear raw edge state the way InputPlugin would,
+        // then release. Without this, just_pressed would still be true and
+        // pollute the release-frame mapping.
+        {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.clear();
             keyboard.release(KeyCode::Escape);
+        }
+        app.update();
+
+        let state = app.world().resource::<ActionState>();
+        assert!(
+            !state.just_pressed(DesktopAction::RequestExit),
+            "just_pressed must not survive into the release frame"
+        );
+        assert!(!state.pressed(DesktopAction::RequestExit));
+        assert!(state.just_released(DesktopAction::RequestExit));
+
+        // Frame 3: edges must not stick after another clear + update.
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.clear();
         }
         app.update();
 
         let state = app.world().resource::<ActionState>();
         assert!(!state.just_pressed(DesktopAction::RequestExit));
         assert!(!state.pressed(DesktopAction::RequestExit));
-        assert!(state.just_released(DesktopAction::RequestExit));
+        assert!(
+            !state.just_released(DesktopAction::RequestExit),
+            "just_released must not survive into a subsequent idle frame"
+        );
     }
 
     #[test]
@@ -312,9 +344,7 @@ mod tests {
                 keyboard_enabled: false,
                 mouse_enabled: true,
             });
-
-        app.init_resource::<ButtonInput<KeyCode>>();
-        app.init_resource::<ButtonInput<MouseButton>>();
+        seed_raw_input(&mut app);
 
         {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
