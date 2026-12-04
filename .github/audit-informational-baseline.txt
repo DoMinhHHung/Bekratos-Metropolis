@@ -1,0 +1,13 @@
+# Reviewed NON-vulnerability RustSec advisories (unmaintained / unsound / yanked).
+# Adding a line here is a deliberate, reviewed act. Vulnerabilities must NEVER appear here
+# (the gate rejects that). Re-review each entry when its upstream dependency changes.
+RUSTSEC-2026-0192  # ttf-parser unmaintained (no fix available)
+RUSTSEC-2026-0574  # heapless 0.9.1 unsound (fixed >=0.9.4)
+RUSTSEC-2026-0575  # heapless 0.9.1 unsound
+RUSTSEC-2026-0576  # heapless 0.9.1 unsound
+RUSTSEC-2026-0577  # heapless 0.9.1 unsound
+RUSTSEC-2026-0578  # heapless 0.9.1 unsound
+RUSTSEC-2026-0579  # heapless 0.9.1 unsound
+RUSTSEC-2026-0580  # heapless 0.9.1 unsound
+RUSTSEC-2026-0581  # heapless 0.9.1 unsound
+RUSTSEC-2026-0582  # heapless 0.9.1 unsound
