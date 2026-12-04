@@ -37,27 +37,39 @@ pub struct ActionState {
 
 impl ActionState {
     /// True if the action was pressed on this frame only.
-    #[expect(
-        dead_code,
-        reason = "intentional consumer API for future systems; covered by unit tests"
+    ///
+    /// Used by unit tests today; production systems will consume this in later
+    /// milestones. Expectation is non-test only so `--all-targets` stays clean.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional consumer API for future systems; exercised by unit tests"
+        )
     )]
     pub fn just_pressed(&self, action: DesktopAction) -> bool {
         self.just_pressed.contains(&action)
     }
 
     /// True if the action is currently held.
-    #[expect(
-        dead_code,
-        reason = "intentional consumer API for future systems; covered by unit tests"
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional consumer API for future systems; exercised by unit tests"
+        )
     )]
     pub fn pressed(&self, action: DesktopAction) -> bool {
         self.pressed.contains(&action)
     }
 
     /// True if the action was released on this frame only.
-    #[expect(
-        dead_code,
-        reason = "intentional consumer API for future systems; covered by unit tests"
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional consumer API for future systems; exercised by unit tests"
+        )
     )]
     pub fn just_released(&self, action: DesktopAction) -> bool {
         self.just_released.contains(&action)

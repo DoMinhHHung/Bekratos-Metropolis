@@ -19,12 +19,22 @@ use bevy::window::{PresentMode, WindowResolution};
 pub struct DesktopConfig {
     pub window: WindowConfig,
     /// Reserved for measured render settings (M01 config boundary).
+    /// Not read in production or tests yet; expect applies to all targets.
     #[expect(
         dead_code,
         reason = "intentional M01 config boundary; reserved for measured render settings in later milestones"
     )]
     pub render: RenderConfig,
     pub input: InputConfig,
+    /// Diagnostics boundary reserved for M01-D. Read by unit tests; production
+    /// consumer is intentionally deferred, so the expectation is non-test only.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional M01-D config boundary; no production consumer until diagnostics systems land"
+        )
+    )]
     pub diagnostics: DiagnosticsConfig,
 }
 
@@ -104,6 +114,14 @@ impl Default for InputConfig {
 pub struct DiagnosticsConfig {
     /// When true, later work may enable FrameTimeDiagnosticsPlugin and related
     /// systems. Currently always false so that M01-A–C introduce no runtime cost.
+    /// Read by unit tests; production consumer is deferred to M01-D.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional M01-D field; no production consumer until diagnostics systems land"
+        )
+    )]
     pub enabled: bool,
 }
 
