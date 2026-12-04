@@ -49,10 +49,21 @@ Security gate (RustSec):
 bash scripts/security-gate.sh Cargo.lock .github/audit-informational-baseline.txt
 ```
 
+## Application layout (M01-A–C)
+
+- `src/main.rs` — thin entry point; only constructs and runs the app.
+- `src/app/` — composition root (`build_app` / `build_app_with_config`).
+- `src/config/` — central `DesktopConfig` (window / render / input / diagnostics defaults).
+- `src/input/` — desktop mouse/keyboard → logical `DesktopAction` mapping and `ActionState`.
+
+Headless unit tests cover configuration defaults and input mapping semantics.
+They do not open a window or require a GPU. Full `DefaultPlugins` desktop launch still needs a display.
+
 ## Notes
 
-- There are currently zero application tests. CI verifies that the test harness compiles and executes.
-- Do not claim gameplay or functional coverage from the empty test suite.
+- Application tests exist for config defaults and desktop input mapping (pressed / just-pressed / just-released).
+- Do not claim gameplay or functional coverage beyond those tests.
 - Keep changes scoped to the active milestone. Read AGENTS.md and the relevant milestone specification before implementing.
 - Grok reports evidence; Claude reviews the exact PR head; the owner decides merge.
 - F-02 (RUSTSEC-2026-0344 / ruzstd) is remediated: the `zstd_rust` Bevy feature path is not enabled; only `zstd_c` is used for KTX2 Zstandard. The security gate must remain green.
+- M01 roadmap checkboxes are not marked complete after A–C; remaining M01 work (diagnostics, mobile path, feature notes) is still open.
