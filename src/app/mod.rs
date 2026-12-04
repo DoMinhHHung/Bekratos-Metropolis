@@ -62,9 +62,6 @@ fn setup_camera(mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bevy::app::ScheduleRunnerPlugin;
-    use bevy::time::TimeUpdateStrategy;
-    use std::time::Duration;
 
     /// Construct a minimal headless app that still exercises our composition
     /// path without opening a window or touching a GPU.
@@ -73,13 +70,7 @@ mod tests {
     /// windowing / rendering requirements.
     fn headless_composition_app() -> App {
         let mut app = App::new();
-        app.add_plugins((
-            MinimalPlugins.set(ScheduleRunnerPlugin::run_once()),
-            DesktopInputPlugin::default(),
-        ));
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-            16,
-        )));
+        app.add_plugins((MinimalPlugins, DesktopInputPlugin::default()));
         app.insert_resource(DesktopConfig::default());
         app
     }
