@@ -1,12 +1,13 @@
-use bevy::prelude::*;
+//! Bekratos Metropolis desktop entry point.
+//!
+//! Keeps the executable thin: construct the application via [`app::build_app`]
+//! and run it. All plugin composition and configuration live in the `app`
+//! and `config` modules.
+
+mod app;
+mod config;
+mod input;
 
 fn main() {
-    App::new()
-        .add_plugins(DefaultPlugins)
-        .add_systems(Startup, setup)
-        .run();
-}
-
-fn setup(mut commands: Commands) {
-    commands.spawn(Camera3d::default());
+    app::build_app().run();
 }
