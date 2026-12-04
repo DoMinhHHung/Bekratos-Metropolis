@@ -56,9 +56,14 @@ jobs:
       - name: Install Rust 1.95.0
         run: |
           rustup toolchain install 1.95.0 --profile minimal
-          rustup default 1.95.0
       - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
         with:
           key: msrv-1.95.0
-      - run: cargo check --locked
-      - run: cargo test --locked
+      - name: Verify MSRV toolchain
+        run: |
+          rustc +1.95.0 --version
+          rustc +1.95.0 --version | grep -F "rustc 1.95.0 "
+      - name: Check on MSRV
+        run: cargo +1.95.0 check --locked
+      - name: Test on MSRV
+        run: cargo +1.95.0 test --locked
