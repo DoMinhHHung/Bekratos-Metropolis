@@ -1,0 +1,32 @@
+[package]
+name = "bekratos-metropolis"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+rust-version = "1.95"
+
+[dependencies]
+# Bevy 0.19.1 default features (2d, 3d, ui, audio), with the `3d` group expanded by
+# hand so that ONE feature differs from the default: `zstd_rust` (-> ruzstd,
+# RUSTSEC-2026-0344) is not enabled. Bevy only reaches it through `3d_api`, and
+# `zstd_c` was already the active KTX2 Zstandard backend (the ruzstd code path is
+# compiled out when `zstd_c` is on). Re-diff this list against Bevy's default
+# features on every Bevy upgrade.
+bevy = { version = "0.19", default-features = false, features = [
+    # umbrella groups that never reach zstd_rust
+    "2d", "ui", "audio",
+    # `3d` = default_app, default_platform, 3d_bevy_render, scene, picking
+    "default_app", "default_platform", "scene", "picking",
+    # `3d_api` minus zstd_rust
+    "common_api", "bevy_light", "bevy_mikktspace", "ktx2", "morph_animation", "morph",
+    "smaa_luts", "tonemapping_luts",
+    # `3d_bevy_render` minus 3d_api (which would re-enable zstd_rust)
+    "bevy_render", "bevy_core_pipeline", "bevy_gizmos_render", "bevy_anti_alias",
+    "bevy_gltf", "bevy_pbr", "bevy_post_process", "gltf_animation",
+    # KTX2 Zstandard backend (C libzstd via zstd-sys)
+    "zstd_c",
+] }
+
+# Build profiles intentionally use Cargo defaults for M00.
+# Previous non-default settings (dev opt-level, release lto/codegen-units)
+# were unmeasured and have been removed. Revisit only with evidence.
