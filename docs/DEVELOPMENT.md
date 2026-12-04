@@ -6,8 +6,9 @@
 - Components: rustfmt, clippy
 - Declared MSRV (`rust-version` in Cargo.toml): 1.95
   (matches Bevy 0.19.1 package metadata: `rust-version = "1.95.0"`)
-- CI installs and selects the current stable toolchain; MSRV is the minimum
-  version the dependency graph claims to support.
+- CI runs both a floating-stable quality job and a dedicated MSRV job on 1.95.0.
+- Transitive dependency `parlance` is pinned to 0.1.1 in Cargo.lock because
+  0.1.2 requires Rust 1.96.
 
 ## Linux prerequisites (Debian/Ubuntu)
 
@@ -32,9 +33,18 @@ cargo test --locked
 cargo check --locked
 ```
 
+MSRV verification (must pass on 1.95.0):
+
+```bash
+rustup toolchain install 1.95.0 --profile minimal
+rustup run 1.95.0 cargo check --locked
+rustup run 1.95.0 cargo test --locked
+```
+
 ## Notes
 
 - There are currently zero application tests. CI verifies that the test harness compiles and executes.
 - Do not claim gameplay or functional coverage from the empty test suite.
 - Keep changes scoped to the active milestone. Read AGENTS.md and the relevant milestone specification before implementing.
 - Grok reports evidence; Claude reviews the exact PR head; the owner decides merge.
+- Residual security finding F-02 (RUSTSEC-2026-0344 / ruzstd) remains open; see PR discussion.
