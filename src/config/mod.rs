@@ -15,23 +15,12 @@ use bevy::window::{PresentMode, WindowResolution};
 ///
 /// Inserted as a Bevy [`Resource`] by the composition root so runtime systems
 /// (and tests) can inspect the active settings.
-#[derive(Resource, Debug, Clone)]
+#[derive(Resource, Debug, Clone, Default)]
 pub struct DesktopConfig {
     pub window: WindowConfig,
     pub render: RenderConfig,
     pub input: InputConfig,
     pub diagnostics: DiagnosticsConfig,
-}
-
-impl Default for DesktopConfig {
-    fn default() -> Self {
-        Self {
-            window: WindowConfig::default(),
-            render: RenderConfig::default(),
-            input: InputConfig::default(),
-            diagnostics: DiagnosticsConfig::default(),
-        }
-    }
 }
 
 /// Primary window settings for the initial desktop shell.
@@ -79,6 +68,10 @@ impl WindowConfig {
 /// Kept deliberately minimal. No MSAA, shadow, or quality overrides are applied
 /// yet; those require measured evidence (later milestones).
 #[derive(Debug, Clone, Default)]
+#[expect(
+    dead_code,
+    reason = "intentional M01 config boundary; fields reserved for measured render settings in later milestones"
+)]
 pub struct RenderConfig {
     // Intentionally empty for M01-A–C. Placeholder for future measured settings.
 }
@@ -106,17 +99,11 @@ impl Default for InputConfig {
 /// The presence of this struct establishes the configuration surface for
 /// FPS / frame-time / simulation-tick instrumentation. Actual diagnostics
 /// plugins and systems belong to M01-D and are not enabled here.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct DiagnosticsConfig {
     /// When true, later work may enable FrameTimeDiagnosticsPlugin and related
     /// systems. Currently always false so that M01-A–C introduce no runtime cost.
     pub enabled: bool,
-}
-
-impl Default for DiagnosticsConfig {
-    fn default() -> Self {
-        Self { enabled: false }
-    }
 }
 
 #[cfg(test)]

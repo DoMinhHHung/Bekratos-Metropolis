@@ -36,14 +36,29 @@ pub struct ActionState {
 }
 
 impl ActionState {
+    /// True if the action was pressed on this frame only.
+    #[expect(
+        dead_code,
+        reason = "intentional consumer API for future systems; covered by unit tests"
+    )]
     pub fn just_pressed(&self, action: DesktopAction) -> bool {
         self.just_pressed.contains(&action)
     }
 
+    /// True if the action is currently held.
+    #[expect(
+        dead_code,
+        reason = "intentional consumer API for future systems; covered by unit tests"
+    )]
     pub fn pressed(&self, action: DesktopAction) -> bool {
         self.pressed.contains(&action)
     }
 
+    /// True if the action was released on this frame only.
+    #[expect(
+        dead_code,
+        reason = "intentional consumer API for future systems; covered by unit tests"
+    )]
     pub fn just_released(&self, action: DesktopAction) -> bool {
         self.just_released.contains(&action)
     }
@@ -119,27 +134,27 @@ fn map_desktop_input(
     // Keep `pressed` accurate by rebuilding it each frame from current sources.
     state.pressed.clear();
 
-    if flags.keyboard_enabled {
-        if let Some(ref keyboard) = keyboard {
-            apply_key(keyboard, map.exit, DesktopAction::RequestExit, &mut state);
-        }
+    if flags.keyboard_enabled
+        && let Some(ref keyboard) = keyboard
+    {
+        apply_key(keyboard, map.exit, DesktopAction::RequestExit, &mut state);
     }
 
-    if flags.mouse_enabled {
-        if let Some(ref mouse) = mouse {
-            apply_mouse(
-                mouse,
-                map.primary_pointer,
-                DesktopAction::PrimaryPointer,
-                &mut state,
-            );
-            apply_mouse(
-                mouse,
-                map.secondary_pointer,
-                DesktopAction::SecondaryPointer,
-                &mut state,
-            );
-        }
+    if flags.mouse_enabled
+        && let Some(ref mouse) = mouse
+    {
+        apply_mouse(
+            mouse,
+            map.primary_pointer,
+            DesktopAction::PrimaryPointer,
+            &mut state,
+        );
+        apply_mouse(
+            mouse,
+            map.secondary_pointer,
+            DesktopAction::SecondaryPointer,
+            &mut state,
+        );
     }
 }
 
@@ -177,11 +192,12 @@ fn apply_mouse(
     }
 }
 
-/// Pure mapping helpers used by unit tests (and available for future systems).
+/// Pure mapping helpers used by unit tests.
 ///
-/// These functions do not touch the ECS so they can be exercised without an
-/// `App` or window.
-pub mod mapping {
+/// Restricted to test builds: there is no production caller yet. Future systems
+/// that need pure key/button → action translation can promote this module.
+#[cfg(test)]
+mod mapping {
     use super::*;
 
     /// Return the logical action for a key according to the supplied map, if any.
