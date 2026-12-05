@@ -1,9 +1,4 @@
-//! Application construction and plugin composition.
-//!
-//! [`build_app`] is the single composition root used by the desktop entry
-//! point. It keeps plugin and system registration explicit and testable
-//! without requiring a real window or GPU when only the pure configuration
-//! and mapping layers are exercised.
+//! Application construction and plugin composition root.
 
 use bevy::prelude::*;
 use bevy::window::WindowPlugin;
@@ -31,11 +26,7 @@ pub fn build_app_with_config(config: DesktopConfig) -> App {
     app
 }
 
-/// Register project plugins, startup systems and the config resource.
-///
-/// `DesktopInputPlugin` captures input enable flags at construction time.
-/// `RuntimeDiagnosticsPlugin` is added only when `config.diagnostics.enabled`
-/// is true — disabled builds pay no diagnostics system cost.
+/// Register project plugins, startup systems, and the config resource.
 fn configure_project(app: &mut App, config: DesktopConfig) {
     app.add_plugins(DesktopInputPlugin {
         keyboard_enabled: config.input.keyboard_enabled,
@@ -92,10 +83,7 @@ mod tests {
     fn diagnostics_disabled_by_default_skips_fixed_tick_resource() {
         let mut app = headless_project_app(DesktopConfig::default());
         app.update();
-        assert!(
-            app.world().get_resource::<FixedTickCounter>().is_none(),
-            "default diagnostics.enabled=false must not register FixedTickCounter"
-        );
+        assert!(app.world().get_resource::<FixedTickCounter>().is_none());
         assert!(!app.world().resource::<DesktopConfig>().diagnostics.enabled);
     }
 
@@ -107,10 +95,7 @@ mod tests {
         };
         let mut app = headless_project_app(cfg);
         app.update();
-        assert!(
-            app.world().get_resource::<FixedTickCounter>().is_some(),
-            "diagnostics.enabled=true must register FixedTickCounter via configure_project"
-        );
+        assert!(app.world().get_resource::<FixedTickCounter>().is_some());
     }
 
     #[test]
@@ -135,10 +120,7 @@ mod tests {
         });
         app.update();
 
-        assert!(
-            !app.world().resource::<TouchState>().is_active(7),
-            "touch_enabled=false via configure_project must ignore TouchInput"
-        );
+        assert!(!app.world().resource::<TouchState>().is_active(7));
     }
 
     #[test]
@@ -165,11 +147,7 @@ mod tests {
         let state = app.world().resource::<ActionState>();
         assert!(!state.just_pressed(DesktopAction::RequestExit));
         assert!(!state.pressed(DesktopAction::RequestExit));
-        // Control: input systems ran; enabled mouse path still maps.
-        assert!(
-            state.just_pressed(DesktopAction::PrimaryPointer),
-            "mouse mapping must still work when keyboard is disabled via configure_project"
-        );
+        assert!(state.just_pressed(DesktopAction::PrimaryPointer));
         assert!(state.pressed(DesktopAction::PrimaryPointer));
     }
 
