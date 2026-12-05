@@ -17,7 +17,7 @@ use bevy::prelude::*;
 
 /// Logical actions produced by the desktop input layer.
 ///
-//! Keep this enum free of gameplay semantics until those controls are approved.
+/// Keep this enum free of gameplay semantics until those controls are approved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DesktopAction {
     /// Request that the application exit (mapped from Escape by default).
