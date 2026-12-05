@@ -61,14 +61,13 @@ mod tests {
     use crate::config::{DiagnosticsConfig, InputConfig, WindowConfig};
     use crate::diagnostics::FixedTickCounter;
     use crate::input::{ActionState, DesktopAction, TouchState};
-    use bevy::input::touch::{TouchInput, TouchPhase};
     use bevy::input::ButtonInput;
+    use bevy::input::touch::{TouchInput, TouchPhase};
 
     fn headless_project_app(config: DesktopConfig) -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         configure_project(&mut app, config);
-        app.add_event::<TouchInput>();
         app
     }
 
@@ -127,7 +126,7 @@ mod tests {
         let mut app = headless_project_app(cfg);
         seed_raw_input(&mut app);
 
-        app.world_mut().send_event(TouchInput {
+        app.world_mut().write_message(TouchInput {
             phase: TouchPhase::Started,
             position: Vec2::ZERO,
             force: None,

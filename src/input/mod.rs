@@ -11,7 +11,7 @@
 //! ## Touch (M01-D)
 //!
 //! Project-owned [`TouchState`] tracks contacts by finger id using Bevy
-//! [`TouchInput`] events (`Started` / `Moved` / `Ended` / `Canceled`).
+//! [`TouchInput`] messages (`Started` / `Moved` / `Ended` / `Canceled`).
 //!
 //! Multi-touch behaviour: each contact is independent. Ending or canceling one
 //! finger does **not** clear other active contacts. A canceled contact is
@@ -115,7 +115,7 @@ pub struct TouchContact {
     pub window: Entity,
 }
 
-/// Project-owned multi-touch state derived from [`TouchInput`] events.
+/// Project-owned multi-touch state derived from [`TouchInput`] messages.
 ///
 /// - `active`: contacts currently down (held across frames, including moved).
 /// - `just_started` / `just_ended` / `just_canceled`: per-frame edges.
@@ -188,6 +188,12 @@ impl Default for DesktopInputPlugin {
 
 impl Plugin for DesktopInputPlugin {
     fn build(&self, app: &mut App) {
+        // Ensure TouchInput messages exist under MinimalPlugins (DefaultPlugins
+        // already registers them via the input stack).
+        if !app.world().contains_resource::<Messages<TouchInput>>() {
+            app.add_message::<TouchInput>();
+        }
+
         app.init_resource::<ActionState>()
             .init_resource::<DesktopInputMap>()
             .init_resource::<TouchState>()
@@ -275,13 +281,9 @@ fn apply_mouse(
     }
 }
 
-/// Map Bevy [`TouchInput`] events into [`TouchState`].
-///
-/// Uses the event stream so the prototype is headless-testable without a
-/// window or GPU. When `touch_enabled` is false, edges are cleared and no
-/// contacts remain active.
+/// Map Bevy [`TouchInput`] messages into [`TouchState`].
 fn map_touch_input(
-    mut events: EventReader<TouchInput>,
+    mut events: MessageReader<TouchInput>,
     flags: Res<InputPluginFlags>,
     mut state: ResMut<TouchState>,
 ) {
@@ -334,7 +336,6 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(plugin);
         seed_raw_input(&mut app);
-        app.add_event::<TouchInput>();
         app
     }
 
@@ -343,7 +344,7 @@ mod tests {
     }
 
     fn send_touch(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
-        app.world_mut().send_event(TouchInput {
+        app.world_mut().write_message(TouchInput {
             phase,
             position,
             force: None,
@@ -498,10 +499,11 @@ mod tests {
         }
         app.update();
 
-        assert!(app
-            .world()
-            .resource::<ActionState>()
-            .just_pressed(DesktopAction::RequestExit));
+        assert!(
+            app.world()
+                .resource::<ActionState>()
+                .just_pressed(DesktopAction::RequestExit)
+        );
         assert!(app.world().resource::<TouchState>().is_active(1));
     }
 }

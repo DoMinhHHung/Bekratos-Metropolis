@@ -36,8 +36,7 @@ impl FixedTickCounter {
 }
 
 /// Diagnostic path for the cumulative fixed-tick count.
-pub const FIXED_TICK_COUNT: DiagnosticPath =
-    DiagnosticPath::const_new("bekratos/fixed_tick_count");
+pub const FIXED_TICK_COUNT: DiagnosticPath = DiagnosticPath::const_new("bekratos/fixed_tick_count");
 
 /// Plugin that activates frame and fixed-tick diagnostics.
 ///
@@ -54,9 +53,7 @@ impl Plugin for RuntimeDiagnosticsPlugin {
             LogDiagnosticsPlugin::default(),
         ))
         .init_resource::<FixedTickCounter>()
-        .register_diagnostic(
-            Diagnostic::new(FIXED_TICK_COUNT).with_suffix(" ticks"),
-        )
+        .register_diagnostic(Diagnostic::new(FIXED_TICK_COUNT).with_suffix(" ticks"))
         .add_systems(FixedUpdate, increment_fixed_tick_counter);
     }
 }
@@ -82,10 +79,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(RuntimeDiagnosticsPlugin);
-        // Drive time so FixedUpdate can run when we advance enough.
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-            16,
-        )));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)));
         app
     }
 
@@ -94,7 +88,6 @@ mod tests {
         let mut app = headless_with_diagnostics();
         assert_eq!(app.world().resource::<FixedTickCounter>().count(), 0);
 
-        // Several updates with manual time should trigger FixedUpdate at least once.
         for _ in 0..10 {
             app.update();
         }
@@ -120,7 +113,9 @@ mod tests {
             "FRAME_TIME diagnostic must be registered"
         );
         assert!(
-            store.get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT).is_some(),
+            store
+                .get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT)
+                .is_some(),
             "FRAME_COUNT diagnostic must be registered"
         );
         assert!(
