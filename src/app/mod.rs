@@ -47,6 +47,10 @@ pub fn build_app_with_config(config: DesktopConfig) -> App {
 /// Extracted so headless tests can exercise the same insertion path that
 /// production uses, without constructing `DefaultPlugins` (which requires a
 /// display / GPU in normal CI environments).
+///
+/// `DesktopInputPlugin` captures `config.input.keyboard_enabled` /
+/// `mouse_enabled` into internal flags at construction time. Mutating the
+/// inserted `DesktopConfig` resource later does **not** reconfigure those flags.
 fn configure_project(app: &mut App, config: DesktopConfig) {
     app.add_plugins(DesktopInputPlugin {
         keyboard_enabled: config.input.keyboard_enabled,
@@ -70,7 +74,9 @@ fn setup_camera(mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::WindowConfig;
+    use crate::config::{InputConfig, WindowConfig};
+    use crate::input::{ActionState, DesktopAction};
+    use bevy::input::ButtonInput;
 
     /// Headless composition using the same project-owned path as production.
     ///
@@ -84,20 +90,32 @@ mod tests {
         app
     }
 
+    fn seed_raw_input(app: &mut App) {
+        app.init_resource::<ButtonInput<KeyCode>>();
+        app.init_resource::<ButtonInput<MouseButton>>();
+    }
+
     #[test]
-    fn app_composition_constructs_without_window() {
+    fn app_composition_registers_input_config_and_camera() {
         let mut app = headless_project_app(DesktopConfig::default());
         app.update();
 
         assert!(
             app.world()
-                .get_resource::<crate::input::ActionState>()
+                .get_resource::<ActionState>()
                 .is_some(),
             "DesktopInputPlugin must insert ActionState"
         );
         assert!(
             app.world().get_resource::<DesktopConfig>().is_some(),
             "configure_project must insert DesktopConfig"
+        );
+        // Startup system must have spawned the initial 3D camera.
+        let mut cameras = app.world_mut().query::<&Camera3d>();
+        assert_eq!(
+            cameras.iter(app.world()).count(),
+            1,
+            "setup_camera must spawn exactly one Camera3d"
         );
     }
 
@@ -122,5 +140,35 @@ mod tests {
         assert_eq!(stored.window.resolution, (800, 600));
         assert!(stored.input.keyboard_enabled);
         assert!(!stored.diagnostics.enabled);
+    }
+
+    #[test]
+    fn config_keyboard_disabled_is_honoured_via_configure_project() {
+        // Exercises the real composition path: config → configure_project →
+        // DesktopInputPlugin flags → map_desktop_input. Does not construct
+        // DesktopInputPlugin directly.
+        let cfg = DesktopConfig {
+            input: InputConfig {
+                keyboard_enabled: false,
+                mouse_enabled: true,
+            },
+            ..DesktopConfig::default()
+        };
+
+        let mut app = headless_project_app(cfg);
+        seed_raw_input(&mut app);
+
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.press(KeyCode::Escape);
+        }
+        app.update();
+
+        let state = app.world().resource::<ActionState>();
+        assert!(
+            !state.just_pressed(DesktopAction::RequestExit),
+            "keyboard_enabled=false via configure_project must suppress RequestExit"
+        );
+        assert!(!state.pressed(DesktopAction::RequestExit));
     }
 }

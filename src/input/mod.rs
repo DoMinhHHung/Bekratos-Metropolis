@@ -8,15 +8,21 @@
 //! are defined here — those belong to later milestones. The current action set
 //! is intentionally minimal and shell-oriented so the mapping infrastructure
 //! can be tested in isolation.
+//!
+//! `DesktopAction::RequestExit` is mapped from Escape by default but has **no
+//! runtime consumer** in M01-A–C (nothing calls `AppExit`). A later milestone
+//! may wire it once a shell-level quit path is approved.
 
 use bevy::prelude::*;
 
 /// Logical actions produced by the desktop input layer.
 ///
-/// Keep this enum free of gameplay semantics until those controls are approved.
+//! Keep this enum free of gameplay semantics until those controls are approved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DesktopAction {
     /// Request that the application exit (mapped from Escape by default).
+    ///
+    /// Mapped only; no system consumes this action in M01-A–C.
     RequestExit,
     /// Primary pointer action (left mouse button).
     PrimaryPointer,
@@ -101,6 +107,10 @@ impl Default for DesktopInputMap {
 }
 
 /// Plugin that registers the desktop input mapping systems and resources.
+///
+/// `keyboard_enabled` / `mouse_enabled` are captured into [`InputPluginFlags`]
+/// at plugin construction time. Mutating `DesktopConfig` at runtime does **not**
+/// dynamically reconfigure these flags.
 #[derive(Debug, Clone)]
 pub struct DesktopInputPlugin {
     pub keyboard_enabled: bool,
@@ -128,6 +138,9 @@ impl Plugin for DesktopInputPlugin {
     }
 }
 
+/// Flags captured from [`DesktopInputPlugin`] at construction.
+///
+/// Runtime changes to `DesktopConfig.input` do not update these values.
 #[derive(Resource, Debug, Clone, Copy)]
 struct InputPluginFlags {
     keyboard_enabled: bool,
@@ -204,72 +217,105 @@ fn apply_mouse(
     }
 }
 
-/// Pure mapping helpers used by unit tests.
-///
-/// Restricted to test builds: there is no production caller yet. Future systems
-/// that need pure key/button → action translation can promote this module.
-#[cfg(test)]
-mod mapping {
-    use super::*;
-
-    /// Return the logical action for a key according to the supplied map, if any.
-    pub fn action_for_key(map: &DesktopInputMap, key: KeyCode) -> Option<DesktopAction> {
-        if key == map.exit {
-            Some(DesktopAction::RequestExit)
-        } else {
-            None
-        }
-    }
-
-    /// Return the logical action for a mouse button according to the supplied map.
-    pub fn action_for_mouse(map: &DesktopInputMap, button: MouseButton) -> Option<DesktopAction> {
-        if button == map.primary_pointer {
-            Some(DesktopAction::PrimaryPointer)
-        } else if button == map.secondary_pointer {
-            Some(DesktopAction::SecondaryPointer)
-        } else {
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::mapping::{action_for_key, action_for_mouse};
     use super::*;
 
     /// MinimalPlugins does not run Bevy's InputPlugin lifecycle, so raw
     /// `ButtonInput` edge sets are not cleared automatically between frames.
     /// Tests that simulate multi-frame press/release must call `clear()` on
-    /// the resource (or clear edges explicitly) before the next simulated
-    /// frame, matching what the real input systems would do.
+    /// the resource before the next simulated frame, matching what the real
+    /// input systems would do.
     fn seed_raw_input(app: &mut App) {
         app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<ButtonInput<MouseButton>>();
     }
 
-    #[test]
-    fn default_map_binds_escape_to_exit() {
-        let map = DesktopInputMap::default();
-        assert_eq!(
-            action_for_key(&map, KeyCode::Escape),
-            Some(DesktopAction::RequestExit)
-        );
-        assert_eq!(action_for_key(&map, KeyCode::Space), None);
+    fn app_with_default_input() -> App {
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(DesktopInputPlugin::default());
+        seed_raw_input(&mut app);
+        app
     }
 
     #[test]
-    fn default_map_binds_mouse_buttons() {
-        let map = DesktopInputMap::default();
-        assert_eq!(
-            action_for_mouse(&map, MouseButton::Left),
-            Some(DesktopAction::PrimaryPointer)
+    fn production_mapping_escape_to_request_exit() {
+        let mut app = app_with_default_input();
+
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.press(KeyCode::Escape);
+        }
+        app.update();
+
+        let state = app.world().resource::<ActionState>();
+        assert!(
+            state.just_pressed(DesktopAction::RequestExit),
+            "Escape must map to RequestExit via map_desktop_input"
         );
-        assert_eq!(
-            action_for_mouse(&map, MouseButton::Right),
-            Some(DesktopAction::SecondaryPointer)
+        assert!(state.pressed(DesktopAction::RequestExit));
+        // Must not accidentally map Escape to a pointer action.
+        assert!(!state.just_pressed(DesktopAction::PrimaryPointer));
+        assert!(!state.just_pressed(DesktopAction::SecondaryPointer));
+    }
+
+    #[test]
+    fn production_mapping_left_mouse_to_primary_pointer() {
+        let mut app = app_with_default_input();
+
+        {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.press(MouseButton::Left);
+        }
+        app.update();
+
+        let state = app.world().resource::<ActionState>();
+        assert!(
+            state.just_pressed(DesktopAction::PrimaryPointer),
+            "Left mouse must map to PrimaryPointer via map_desktop_input"
         );
-        assert_eq!(action_for_mouse(&map, MouseButton::Middle), None);
+        assert!(state.pressed(DesktopAction::PrimaryPointer));
+        assert!(!state.just_pressed(DesktopAction::SecondaryPointer));
+        assert!(!state.just_pressed(DesktopAction::RequestExit));
+    }
+
+    #[test]
+    fn production_mapping_right_mouse_to_secondary_pointer() {
+        let mut app = app_with_default_input();
+
+        {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.press(MouseButton::Right);
+        }
+        app.update();
+
+        let state = app.world().resource::<ActionState>();
+        assert!(
+            state.just_pressed(DesktopAction::SecondaryPointer),
+            "Right mouse must map to SecondaryPointer via map_desktop_input"
+        );
+        assert!(state.pressed(DesktopAction::SecondaryPointer));
+        assert!(!state.just_pressed(DesktopAction::PrimaryPointer));
+        assert!(!state.just_pressed(DesktopAction::RequestExit));
+    }
+
+    #[test]
+    fn production_mapping_unbound_inputs_produce_no_action() {
+        let mut app = app_with_default_input();
+
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.press(KeyCode::Space);
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.press(MouseButton::Middle);
+        }
+        app.update();
+
+        let state = app.world().resource::<ActionState>();
+        assert!(!state.pressed(DesktopAction::RequestExit));
+        assert!(!state.pressed(DesktopAction::PrimaryPointer));
+        assert!(!state.pressed(DesktopAction::SecondaryPointer));
     }
 
     #[test]
@@ -284,38 +330,13 @@ mod tests {
         assert!(!state.just_released(DesktopAction::RequestExit));
 
         state.clear_edges();
-        // clear_edges only clears the edge vectors; pressed is managed by the
-        // mapping system. Here we only verify the edge clear behaviour.
         assert!(!state.just_pressed(DesktopAction::RequestExit));
         assert!(state.pressed(DesktopAction::RequestExit));
     }
 
     #[test]
-    fn mapping_system_records_just_pressed_and_held() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_plugins(DesktopInputPlugin::default());
-        seed_raw_input(&mut app);
-
-        {
-            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keyboard.press(KeyCode::Escape);
-        }
-
-        app.update();
-
-        let state = app.world().resource::<ActionState>();
-        assert!(state.just_pressed(DesktopAction::RequestExit));
-        assert!(state.pressed(DesktopAction::RequestExit));
-        assert!(!state.just_released(DesktopAction::RequestExit));
-    }
-
-    #[test]
-    fn mapping_system_records_just_released() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_plugins(DesktopInputPlugin::default());
-        seed_raw_input(&mut app);
+    fn key_held_across_frames_then_released() {
+        let mut app = app_with_default_input();
 
         // Frame 1: press
         {
@@ -323,45 +344,97 @@ mod tests {
             keyboard.press(KeyCode::Escape);
         }
         app.update();
-
         {
             let state = app.world().resource::<ActionState>();
             assert!(state.just_pressed(DesktopAction::RequestExit));
             assert!(state.pressed(DesktopAction::RequestExit));
+            assert!(!state.just_released(DesktopAction::RequestExit));
         }
 
-        // Between frames: clear raw edge state the way InputPlugin would,
-        // then release. Without this, just_pressed would still be true and
-        // pollute the release-frame mapping.
+        // Frame 2: still held — clear edges only (do not release)
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.clear();
+            // Key remains in the pressed set after clear(); just_pressed is gone.
+        }
+        app.update();
+        {
+            let state = app.world().resource::<ActionState>();
+            assert!(
+                !state.just_pressed(DesktopAction::RequestExit),
+                "just_pressed must be false while held on subsequent frames"
+            );
+            assert!(
+                state.pressed(DesktopAction::RequestExit),
+                "pressed must remain true while the key is held"
+            );
+            assert!(!state.just_released(DesktopAction::RequestExit));
+        }
+
+        // Frame 3: release
         {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keyboard.clear();
             keyboard.release(KeyCode::Escape);
         }
         app.update();
+        {
+            let state = app.world().resource::<ActionState>();
+            assert!(!state.just_pressed(DesktopAction::RequestExit));
+            assert!(!state.pressed(DesktopAction::RequestExit));
+            assert!(state.just_released(DesktopAction::RequestExit));
+        }
 
-        let state = app.world().resource::<ActionState>();
-        assert!(
-            !state.just_pressed(DesktopAction::RequestExit),
-            "just_pressed must not survive into the release frame"
-        );
-        assert!(!state.pressed(DesktopAction::RequestExit));
-        assert!(state.just_released(DesktopAction::RequestExit));
-
-        // Frame 3: edges must not stick after another clear + update.
+        // Frame 4: idle — all edges cleared
         {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keyboard.clear();
         }
         app.update();
+        {
+            let state = app.world().resource::<ActionState>();
+            assert!(!state.just_pressed(DesktopAction::RequestExit));
+            assert!(!state.pressed(DesktopAction::RequestExit));
+            assert!(!state.just_released(DesktopAction::RequestExit));
+        }
+    }
 
-        let state = app.world().resource::<ActionState>();
-        assert!(!state.just_pressed(DesktopAction::RequestExit));
-        assert!(!state.pressed(DesktopAction::RequestExit));
-        assert!(
-            !state.just_released(DesktopAction::RequestExit),
-            "just_released must not survive into a subsequent idle frame"
-        );
+    #[test]
+    fn mouse_primary_held_and_released_via_production_mapping() {
+        let mut app = app_with_default_input();
+
+        {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.press(MouseButton::Left);
+        }
+        app.update();
+        assert!(app
+            .world()
+            .resource::<ActionState>()
+            .just_pressed(DesktopAction::PrimaryPointer));
+
+        {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+        }
+        app.update();
+        {
+            let state = app.world().resource::<ActionState>();
+            assert!(!state.just_pressed(DesktopAction::PrimaryPointer));
+            assert!(state.pressed(DesktopAction::PrimaryPointer));
+        }
+
+        {
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.clear();
+            mouse.release(MouseButton::Left);
+        }
+        app.update();
+        {
+            let state = app.world().resource::<ActionState>();
+            assert!(!state.pressed(DesktopAction::PrimaryPointer));
+            assert!(state.just_released(DesktopAction::PrimaryPointer));
+        }
     }
 
     #[test]
