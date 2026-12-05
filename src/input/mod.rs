@@ -24,9 +24,10 @@
 //! This is a headless-testable prototype. It is **not** a verified Android/iOS
 //! device build.
 
+use std::collections::HashMap;
+
 use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
-use bevy::platform::collections::HashMap;
 
 /// Logical actions produced by the desktop input layer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -287,7 +288,6 @@ fn map_touch_input(
     state.clear_edges();
 
     if !flags.touch_enabled {
-        // Disabled: drop any previously active contacts so nothing sticks.
         state.active.clear();
         for _ in events.read() {}
         return;
@@ -334,7 +334,6 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins).add_plugins(plugin);
         seed_raw_input(&mut app);
-        // TouchInput is an event; ensure the event channel exists for writes.
         app.add_event::<TouchInput>();
         app
     }
@@ -352,8 +351,6 @@ mod tests {
             window: Entity::PLACEHOLDER,
         });
     }
-
-    // --- Desktop regression ---
 
     #[test]
     fn production_mapping_escape_to_request_exit() {
@@ -394,8 +391,6 @@ mod tests {
         assert!(state.just_pressed(DesktopAction::SecondaryPointer));
         assert!(!state.just_pressed(DesktopAction::PrimaryPointer));
     }
-
-    // --- Touch lifecycle ---
 
     #[test]
     fn touch_start_records_just_started_and_active() {
