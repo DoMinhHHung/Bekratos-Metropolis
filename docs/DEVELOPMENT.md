@@ -58,6 +58,10 @@ bash scripts/security-gate.sh Cargo.lock .github/audit-informational-baseline.tx
 - `src/input/` — desktop keyboard/mouse → `ActionState`; touch → `TouchState`.
 - `src/diagnostics/` — optional FPS/frame-time and fixed-tick diagnostics.
 
+Headless unit tests cover configuration defaults, composition, desktop input
+mapping, touch lifecycle, and diagnostics wiring. They do not open a window or
+require a GPU. Full `DefaultPlugins` desktop launch still needs a display.
+
 ## Touch input prototype (M01-D)
 
 Architecture:
@@ -75,6 +79,21 @@ Multi-touch behaviour:
 - `touch_enabled` is captured at plugin construction; runtime config mutation
   does not reconfigure the plugin.
 
+Unusual event sequences (documented production behaviour):
+
+- Unknown `Ended` / `Canceled` / `Moved` (id never started): ignored; no
+  spurious edges or active contacts.
+- Duplicate `Started` for an already-active id: updates position/window and
+  emits another `just_started` edge; active set still has one entry for that id.
+- `Started` then `Ended` in the same frame (event order): both edges are
+  recorded; contact is inactive at end of processing.
+
+Contact identity limitation:
+
+- Contacts are keyed by Bevy touch ID alone (same convention as Bevy `Touches`).
+- Equal IDs from different windows are **not** distinguished. This is a known
+  prototype limitation, not a claim of globally unique contact identity.
+
 Limitations:
 
 - Headless unit tests inject `TouchInput` events; they are **not** a substitute
@@ -91,7 +110,7 @@ Activation:
   - Bevy `FrameTimeDiagnosticsPlugin` (FPS, frame time, frame count)
   - Bevy `LogDiagnosticsPlugin` (periodic console output)
   - `FixedTickCounter` resource, incremented on `FixedUpdate` only
-  - Custom diagnostic path `bekratos/fixed_tick_count`
+  - Custom diagnostic path `bekratos/fixed_tick_count` (cumulative; history length 0)
 
 Rendered frames vs fixed ticks:
 
@@ -104,9 +123,19 @@ When disabled, diagnostics plugins and the fixed-tick systems are not registered
 
 ## Notes
 
+- Application tests exist for:
+  - configuration defaults and composition wiring;
+  - desktop keyboard/mouse mapping (pressed / just-pressed / just-released,
+    hold across frames, unbound inputs, disabled flags with control paths);
+  - touch lifecycle and multi-touch independence (including cancel and idle
+    edge clearing);
+  - runtime diagnostics registration and fixed-tick counter behaviour.
+- Do not claim gameplay or functional coverage beyond those tests.
+- The security gate must remain green.
 - Keep changes scoped to the active milestone. Read AGENTS.md and the relevant
   milestone specification before implementing.
 - Grok reports evidence; Claude reviews the exact PR head; the owner decides merge.
 - F-02 (RUSTSEC-2026-0344 / ruzstd) is remediated: the `zstd_rust` Bevy feature
-  path is not enabled; only `zstd_c` is used for KTX2 Zstandard.
+  path is not enabled; only `zstd_c` is used for KTX2 Zstandard. The security
+  gate must remain green.
 - M01 roadmap checkboxes are updated only after verified merge and owner approval.
