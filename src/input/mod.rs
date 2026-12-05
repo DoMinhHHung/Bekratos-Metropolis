@@ -640,6 +640,27 @@ mod tests {
     }
 
     #[test]
+    fn touch_consumer_multi_touch_cancel_preserves_other_contact() {
+        let mut app = app_with_default_input();
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::new(1.0, 1.0));
+        send_touch(&mut app, 2, TouchPhase::Started, Vec2::new(2.0, 2.0));
+        app.update();
+
+        send_touch(&mut app, 1, TouchPhase::Canceled, Vec2::new(1.0, 1.0));
+        app.update();
+
+        let state = app.world().resource::<TouchState>();
+        assert!(!state.is_active(1));
+        assert!(state.just_canceled(1));
+        assert!(!state.just_ended(1));
+
+        let remaining = state.contact(2).expect("contact 2 must remain after cancel of 1");
+        assert_eq!(remaining.id, 2);
+        assert_eq!(remaining.position, Vec2::new(2.0, 2.0));
+        assert_eq!(state.contacts().count(), 1);
+    }
+
+    #[test]
     fn multi_touch_one_end_leaves_other_active() {
         let mut app = app_with_default_input();
         send_touch(&mut app, 1, TouchPhase::Started, Vec2::new(1.0, 1.0));
