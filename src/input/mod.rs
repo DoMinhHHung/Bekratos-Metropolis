@@ -408,10 +408,11 @@ mod tests {
             mouse.press(MouseButton::Left);
         }
         app.update();
-        assert!(app
-            .world()
-            .resource::<ActionState>()
-            .just_pressed(DesktopAction::PrimaryPointer));
+        assert!(
+            app.world()
+                .resource::<ActionState>()
+                .just_pressed(DesktopAction::PrimaryPointer)
+        );
 
         {
             let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();

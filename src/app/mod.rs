@@ -101,9 +101,7 @@ mod tests {
         app.update();
 
         assert!(
-            app.world()
-                .get_resource::<ActionState>()
-                .is_some(),
+            app.world().get_resource::<ActionState>().is_some(),
             "DesktopInputPlugin must insert ActionState"
         );
         assert!(
