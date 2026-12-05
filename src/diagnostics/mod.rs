@@ -30,6 +30,14 @@ pub struct FixedTickCounter {
 }
 
 impl FixedTickCounter {
+    /// Current cumulative fixed-tick count.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional diagnostics API; exercised by unit tests and measurement path"
+        )
+    )]
     pub fn count(self) -> u64 {
         self.count
     }
@@ -79,9 +87,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(RuntimeDiagnosticsPlugin);
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-            16,
-        )));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)));
         app
     }
 

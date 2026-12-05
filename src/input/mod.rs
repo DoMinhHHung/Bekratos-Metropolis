@@ -50,6 +50,7 @@ pub struct ActionState {
 }
 
 impl ActionState {
+    /// True if the action was pressed on this frame only.
     #[cfg_attr(
         not(test),
         expect(
@@ -61,6 +62,7 @@ impl ActionState {
         self.just_pressed.contains(&action)
     }
 
+    /// True if the action is currently held.
     #[cfg_attr(
         not(test),
         expect(
@@ -72,6 +74,7 @@ impl ActionState {
         self.pressed.contains(&action)
     }
 
+    /// True if the action was released on this frame only.
     #[cfg_attr(
         not(test),
         expect(
@@ -130,30 +133,86 @@ pub struct TouchState {
 }
 
 impl TouchState {
+    /// Number of currently active contacts.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn active_count(&self) -> usize {
         self.active.len()
     }
 
+    /// Whether a contact id is currently down.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn is_active(&self, id: u64) -> bool {
         self.active.contains_key(&id)
     }
 
+    /// Latest position for an active contact, if any.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn position(&self, id: u64) -> Option<Vec2> {
         self.active.get(&id).map(|c| c.position)
     }
 
+    /// Whether this contact id started on the current frame.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn just_started(&self, id: u64) -> bool {
         self.just_started.iter().any(|c| c.id == id)
     }
 
+    /// Whether this contact id ended on the current frame.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn just_ended(&self, id: u64) -> bool {
         self.just_ended.iter().any(|c| c.id == id)
     }
 
+    /// Whether this contact id was canceled on the current frame.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn just_canceled(&self, id: u64) -> bool {
         self.just_canceled.iter().any(|c| c.id == id)
     }
 
+    /// True if any contact is currently active.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn any_active(&self) -> bool {
         !self.active.is_empty()
     }
@@ -391,6 +450,29 @@ mod tests {
         let state = app.world().resource::<ActionState>();
         assert!(state.just_pressed(DesktopAction::SecondaryPointer));
         assert!(!state.just_pressed(DesktopAction::PrimaryPointer));
+    }
+
+    #[test]
+    fn production_mapping_records_just_released_on_key_release() {
+        let mut app = app_with_default_input();
+
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.press(KeyCode::Escape);
+        }
+        app.update();
+
+        {
+            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
+            keyboard.clear();
+            keyboard.release(KeyCode::Escape);
+        }
+        app.update();
+
+        let state = app.world().resource::<ActionState>();
+        assert!(state.just_released(DesktopAction::RequestExit));
+        assert!(!state.pressed(DesktopAction::RequestExit));
+        assert!(!state.just_pressed(DesktopAction::RequestExit));
     }
 
     #[test]
