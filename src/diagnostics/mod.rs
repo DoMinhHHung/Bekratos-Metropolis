@@ -87,9 +87,7 @@ mod tests {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins)
             .add_plugins(RuntimeDiagnosticsPlugin);
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
-            16,
-        )));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(16)));
         app
     }
 
@@ -105,6 +103,39 @@ mod tests {
         assert!(
             app.world().resource::<FixedTickCounter>().count() > 0,
             "FixedTickCounter must increment when FixedUpdate runs"
+        );
+    }
+
+    #[test]
+    fn fixed_tick_counter_unaffected_by_update_only() {
+        // Explicit schedule isolation: Update alone must not advance the counter;
+        // FixedUpdate alone advances it by exactly one.
+        let mut app = App::new();
+        app.add_plugins(MinimalPlugins)
+            .add_plugins(RuntimeDiagnosticsPlugin);
+
+        let initial = app.world().resource::<FixedTickCounter>().count();
+        assert_eq!(initial, 0);
+
+        app.world_mut().run_schedule(Update);
+        assert_eq!(
+            app.world().resource::<FixedTickCounter>().count(),
+            initial,
+            "Update without FixedUpdate must not increment FixedTickCounter"
+        );
+
+        app.world_mut().run_schedule(FixedUpdate);
+        assert_eq!(
+            app.world().resource::<FixedTickCounter>().count(),
+            initial + 1,
+            "one FixedUpdate must increment the counter by exactly one"
+        );
+
+        app.world_mut().run_schedule(Update);
+        assert_eq!(
+            app.world().resource::<FixedTickCounter>().count(),
+            initial + 1,
+            "a subsequent Update must leave the counter unchanged"
         );
     }
 

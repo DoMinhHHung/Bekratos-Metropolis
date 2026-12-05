@@ -133,6 +133,33 @@ pub struct TouchState {
 }
 
 impl TouchState {
+    /// Iterate currently active contacts (id, position, window).
+    ///
+    /// Order is not significant. Ended/canceled contacts are not included;
+    /// use [`Self::just_ended`] / [`Self::just_canceled`] for that frame's edges.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
+    pub fn contacts(&self) -> impl Iterator<Item = &TouchContact> {
+        self.active.values()
+    }
+
+    /// Full contact record for an active id, if present.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
+    pub fn contact(&self, id: u64) -> Option<&TouchContact> {
+        self.active.get(&id)
+    }
+
     /// Number of currently active contacts.
     #[cfg_attr(
         not(test),
@@ -403,12 +430,22 @@ mod tests {
     }
 
     fn send_touch(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
+        send_touch_on_window(app, id, phase, position, Entity::PLACEHOLDER);
+    }
+
+    fn send_touch_on_window(
+        app: &mut App,
+        id: u64,
+        phase: TouchPhase,
+        position: Vec2,
+        window: Entity,
+    ) {
         app.world_mut().write_message(TouchInput {
             phase,
             position,
             force: None,
             id,
-            window: Entity::PLACEHOLDER,
+            window,
         });
     }
 
@@ -489,6 +526,71 @@ mod tests {
     }
 
     #[test]
+    fn touch_consumer_can_iterate_and_lookup_full_contacts() {
+        let mut app = app_with_default_input();
+        let window_a = Entity::from_bits(42);
+        let window_b = Entity::from_bits(99);
+
+        send_touch_on_window(
+            &mut app,
+            1,
+            TouchPhase::Started,
+            Vec2::new(10.0, 20.0),
+            window_a,
+        );
+        send_touch_on_window(
+            &mut app,
+            2,
+            TouchPhase::Started,
+            Vec2::new(30.0, 40.0),
+            window_b,
+        );
+        app.update();
+
+        let state = app.world().resource::<TouchState>();
+
+        // Full record by id.
+        let c1 = state.contact(1).expect("contact 1 must be active");
+        assert_eq!(c1.id, 1);
+        assert_eq!(c1.position, Vec2::new(10.0, 20.0));
+        assert_eq!(c1.window, window_a);
+
+        let c2 = state.contact(2).expect("contact 2 must be active");
+        assert_eq!(c2.id, 2);
+        assert_eq!(c2.position, Vec2::new(30.0, 40.0));
+        assert_eq!(c2.window, window_b);
+
+        // Iterate all active contacts.
+        let mut ids: Vec<u64> = state.contacts().map(|c| c.id).collect();
+        ids.sort_unstable();
+        assert_eq!(ids, vec![1, 2]);
+
+        // Lifecycle edges still visible this frame.
+        assert!(state.just_started(1));
+        assert!(state.just_started(2));
+    }
+
+    #[test]
+    fn touch_consumer_multi_touch_end_preserves_other_contact() {
+        let mut app = app_with_default_input();
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::new(1.0, 1.0));
+        send_touch(&mut app, 2, TouchPhase::Started, Vec2::new(2.0, 2.0));
+        app.update();
+
+        send_touch(&mut app, 1, TouchPhase::Ended, Vec2::new(1.0, 1.0));
+        app.update();
+
+        let state = app.world().resource::<TouchState>();
+        assert!(state.contact(1).is_none());
+        assert!(state.just_ended(1));
+
+        let remaining = state.contact(2).expect("contact 2 must remain");
+        assert_eq!(remaining.id, 2);
+        assert_eq!(remaining.position, Vec2::new(2.0, 2.0));
+        assert_eq!(state.contacts().count(), 1);
+    }
+
+    #[test]
     fn touch_move_updates_position_while_held() {
         let mut app = app_with_default_input();
         send_touch(&mut app, 1, TouchPhase::Started, Vec2::new(10.0, 20.0));
@@ -501,6 +603,10 @@ mod tests {
         assert!(state.is_active(1));
         assert!(!state.just_started(1));
         assert_eq!(state.position(1), Some(Vec2::new(30.0, 40.0)));
+        assert_eq!(
+            state.contact(1).map(|c| c.position),
+            Some(Vec2::new(30.0, 40.0))
+        );
     }
 
     #[test]
