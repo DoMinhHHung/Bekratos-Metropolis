@@ -117,7 +117,9 @@ mod tests {
         let mut app = headless_with_diagnostics();
 
         // Large step: many fixed ticks in one update.
-        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(250)));
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            250,
+        )));
         app.update();
         let after_large = app.world().resource::<FixedTickCounter>().count;
         // 250ms / (1000/64 ms) ≈ 16 fixed steps; allow a small band for Bevy's
@@ -148,10 +150,16 @@ mod tests {
         assert_eq!(app.world().resource::<FixedTickCounter>().count, initial);
 
         app.world_mut().run_schedule(FixedUpdate);
-        assert_eq!(app.world().resource::<FixedTickCounter>().count, initial + 1);
+        assert_eq!(
+            app.world().resource::<FixedTickCounter>().count,
+            initial + 1
+        );
 
         app.world_mut().run_schedule(Update);
-        assert_eq!(app.world().resource::<FixedTickCounter>().count, initial + 1);
+        assert_eq!(
+            app.world().resource::<FixedTickCounter>().count,
+            initial + 1
+        );
     }
 
     #[test]
@@ -178,7 +186,11 @@ mod tests {
         let store = app.world().resource::<DiagnosticsStore>();
         assert!(store.get(&FrameTimeDiagnosticsPlugin::FPS).is_some());
         assert!(store.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).is_some());
-        assert!(store.get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT).is_some());
+        assert!(
+            store
+                .get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT)
+                .is_some()
+        );
         assert!(store.get(&FIXED_TICK_COUNT).is_some());
     }
 

@@ -682,8 +682,20 @@ mod tests {
         let mut app = app_with_default_input();
         let window_a = Entity::from_bits(42);
         let window_b = Entity::from_bits(99);
-        send_touch_on_window(&mut app, 1, TouchPhase::Started, Vec2::new(10.0, 20.0), window_a);
-        send_touch_on_window(&mut app, 2, TouchPhase::Started, Vec2::new(30.0, 40.0), window_b);
+        send_touch_on_window(
+            &mut app,
+            1,
+            TouchPhase::Started,
+            Vec2::new(10.0, 20.0),
+            window_a,
+        );
+        send_touch_on_window(
+            &mut app,
+            2,
+            TouchPhase::Started,
+            Vec2::new(30.0, 40.0),
+            window_b,
+        );
         app.update();
         let state = app.world().resource::<TouchState>();
         let c1 = state.contact(1).expect("contact 1 must be active");
@@ -730,7 +742,9 @@ mod tests {
         assert!(!state.is_active(1));
         assert!(state.just_canceled(1));
         assert!(!state.just_ended(1));
-        let remaining = state.contact(2).expect("contact 2 must remain after cancel of 1");
+        let remaining = state
+            .contact(2)
+            .expect("contact 2 must remain after cancel of 1");
         assert_eq!(remaining.id, 2);
         assert_eq!(remaining.position, Vec2::new(2.0, 2.0));
         assert_eq!(state.contacts().count(), 1);
