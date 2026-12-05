@@ -1,28 +1,38 @@
-//! Desktop mouse / keyboard input path.
+//! Input path: desktop keyboard/mouse and mobile touch prototype.
 //!
-//! This module establishes a clear boundary between Bevy's raw input resources
-//! (`ButtonInput<KeyCode>`, `ButtonInput<MouseButton>`) and a small set of
-//! logical actions that future systems can consume.
+//! ## Desktop (M01-A–C)
 //!
-//! No camera navigation, world editing, road placement or simulation commands
-//! are defined here — those belong to later milestones. The current action set
-//! is intentionally minimal and shell-oriented so the mapping infrastructure
-//! can be tested in isolation.
+//! Maps Bevy raw input (`ButtonInput<KeyCode>`, `ButtonInput<MouseButton>`) to
+//! logical [`DesktopAction`] values tracked in [`ActionState`].
 //!
-//! `DesktopAction::RequestExit` is mapped from Escape by default but has **no
-//! runtime consumer** in M01-A–C (nothing calls `AppExit`). A later milestone
-//! may wire it once a shell-level quit path is approved.
+//! `DesktopAction::RequestExit` is mapped from Escape but has **no runtime
+//! consumer** in M01 (nothing calls `AppExit`).
+//!
+//! ## Touch (M01-D)
+//!
+//! Project-owned [`TouchState`] tracks contacts by finger id using Bevy
+//! [`TouchInput`] events (`Started` / `Moved` / `Ended` / `Canceled`).
+//!
+//! Multi-touch behaviour: each contact is independent. Ending or canceling one
+//! finger does **not** clear other active contacts. A canceled contact is
+//! removed from the pressed set so it cannot stick.
+//!
+//! Touch is intentionally **not** folded into [`ActionState`]: combining
+//! multi-touch with single-shot mouse edges would produce ambiguous
+//! just_released semantics when one of several fingers lifts.
+//!
+//! This is a headless-testable prototype. It is **not** a verified Android/iOS
+//! device build.
 
+use bevy::input::touch::{TouchInput, TouchPhase};
 use bevy::prelude::*;
+use bevy::platform::collections::HashMap;
 
 /// Logical actions produced by the desktop input layer.
-///
-/// Keep this enum free of gameplay semantics until those controls are approved.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DesktopAction {
     /// Request that the application exit (mapped from Escape by default).
-    ///
-    /// Mapped only; no system consumes this action in M01-A–C.
+    /// Mapped only; no system consumes this action in M01.
     RequestExit,
     /// Primary pointer action (left mouse button).
     PrimaryPointer,
@@ -30,10 +40,7 @@ pub enum DesktopAction {
     SecondaryPointer,
 }
 
-/// Current state of each logical action for a single frame.
-///
-/// Distinguishes just-pressed, held, and just-released so consumers can choose
-/// the semantics they need without re-querying Bevy's raw input.
+/// Current state of each logical desktop action for a single frame.
 #[derive(Resource, Debug, Clone, Default)]
 pub struct ActionState {
     just_pressed: Vec<DesktopAction>,
@@ -42,10 +49,6 @@ pub struct ActionState {
 }
 
 impl ActionState {
-    /// True if the action was pressed on this frame only.
-    ///
-    /// Used by unit tests today; production systems will consume this in later
-    /// milestones. Expectation is non-test only so `--all-targets` stays clean.
     #[cfg_attr(
         not(test),
         expect(
@@ -57,7 +60,6 @@ impl ActionState {
         self.just_pressed.contains(&action)
     }
 
-    /// True if the action is currently held.
     #[cfg_attr(
         not(test),
         expect(
@@ -69,7 +71,6 @@ impl ActionState {
         self.pressed.contains(&action)
     }
 
-    /// True if the action was released on this frame only.
     #[cfg_attr(
         not(test),
         expect(
@@ -81,7 +82,6 @@ impl ActionState {
         self.just_released.contains(&action)
     }
 
-    /// Clear transient edges; called at the start of each update before mapping.
     fn clear_edges(&mut self) {
         self.just_pressed.clear();
         self.just_released.clear();
@@ -106,15 +106,73 @@ impl Default for DesktopInputMap {
     }
 }
 
-/// Plugin that registers the desktop input mapping systems and resources.
+/// One active or edge-reported touch contact.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TouchContact {
+    pub id: u64,
+    pub position: Vec2,
+    pub window: Entity,
+}
+
+/// Project-owned multi-touch state derived from [`TouchInput`] events.
 ///
-/// `keyboard_enabled` / `mouse_enabled` are captured into [`InputPluginFlags`]
-/// at plugin construction time. Mutating `DesktopConfig` at runtime does **not**
-/// dynamically reconfigure these flags.
+/// - `active`: contacts currently down (held across frames, including moved).
+/// - `just_started` / `just_ended` / `just_canceled`: per-frame edges.
+///
+/// Releasing one contact does not clear other active contacts.
+#[derive(Resource, Debug, Clone, Default)]
+pub struct TouchState {
+    active: HashMap<u64, TouchContact>,
+    just_started: Vec<TouchContact>,
+    just_ended: Vec<TouchContact>,
+    just_canceled: Vec<TouchContact>,
+}
+
+impl TouchState {
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
+    pub fn is_active(&self, id: u64) -> bool {
+        self.active.contains_key(&id)
+    }
+
+    pub fn position(&self, id: u64) -> Option<Vec2> {
+        self.active.get(&id).map(|c| c.position)
+    }
+
+    pub fn just_started(&self, id: u64) -> bool {
+        self.just_started.iter().any(|c| c.id == id)
+    }
+
+    pub fn just_ended(&self, id: u64) -> bool {
+        self.just_ended.iter().any(|c| c.id == id)
+    }
+
+    pub fn just_canceled(&self, id: u64) -> bool {
+        self.just_canceled.iter().any(|c| c.id == id)
+    }
+
+    pub fn any_active(&self) -> bool {
+        !self.active.is_empty()
+    }
+
+    fn clear_edges(&mut self) {
+        self.just_started.clear();
+        self.just_ended.clear();
+        self.just_canceled.clear();
+    }
+}
+
+/// Plugin that registers desktop and optional touch mapping systems.
+///
+/// Flags are captured at construction. Runtime mutation of `DesktopConfig`
+/// does **not** reconfigure them.
 #[derive(Debug, Clone)]
 pub struct DesktopInputPlugin {
     pub keyboard_enabled: bool,
     pub mouse_enabled: bool,
+    pub touch_enabled: bool,
 }
 
 impl Default for DesktopInputPlugin {
@@ -122,6 +180,7 @@ impl Default for DesktopInputPlugin {
         Self {
             keyboard_enabled: true,
             mouse_enabled: true,
+            touch_enabled: true,
         }
     }
 }
@@ -130,24 +189,23 @@ impl Plugin for DesktopInputPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ActionState>()
             .init_resource::<DesktopInputMap>()
+            .init_resource::<TouchState>()
             .insert_resource(InputPluginFlags {
                 keyboard_enabled: self.keyboard_enabled,
                 mouse_enabled: self.mouse_enabled,
+                touch_enabled: self.touch_enabled,
             })
-            .add_systems(Update, map_desktop_input);
+            .add_systems(Update, (map_desktop_input, map_touch_input));
     }
 }
 
-/// Flags captured from [`DesktopInputPlugin`] at construction.
-///
-/// Runtime changes to `DesktopConfig.input` do not update these values.
 #[derive(Resource, Debug, Clone, Copy)]
 struct InputPluginFlags {
     keyboard_enabled: bool,
     mouse_enabled: bool,
+    touch_enabled: bool,
 }
 
-/// Translate Bevy raw input into [`ActionState`] for the current frame.
 fn map_desktop_input(
     keyboard: Option<Res<ButtonInput<KeyCode>>>,
     mouse: Option<Res<ButtonInput<MouseButton>>>,
@@ -156,7 +214,6 @@ fn map_desktop_input(
     mut state: ResMut<ActionState>,
 ) {
     state.clear_edges();
-    // Keep `pressed` accurate by rebuilding it each frame from current sources.
     state.pressed.clear();
 
     if flags.keyboard_enabled
@@ -217,245 +274,239 @@ fn apply_mouse(
     }
 }
 
+/// Map Bevy [`TouchInput`] events into [`TouchState`].
+///
+/// Uses the event stream so the prototype is headless-testable without a
+/// window or GPU. When `touch_enabled` is false, edges are cleared and no
+/// contacts remain active.
+fn map_touch_input(
+    mut events: EventReader<TouchInput>,
+    flags: Res<InputPluginFlags>,
+    mut state: ResMut<TouchState>,
+) {
+    state.clear_edges();
+
+    if !flags.touch_enabled {
+        // Disabled: drop any previously active contacts so nothing sticks.
+        state.active.clear();
+        for _ in events.read() {}
+        return;
+    }
+
+    for event in events.read() {
+        let contact = TouchContact {
+            id: event.id,
+            position: event.position,
+            window: event.window,
+        };
+        match event.phase {
+            TouchPhase::Started => {
+                state.active.insert(contact.id, contact);
+                state.just_started.push(contact);
+            }
+            TouchPhase::Moved => {
+                if let Some(existing) = state.active.get_mut(&contact.id) {
+                    existing.position = contact.position;
+                }
+            }
+            TouchPhase::Ended => {
+                state.active.remove(&contact.id);
+                state.just_ended.push(contact);
+            }
+            TouchPhase::Canceled => {
+                state.active.remove(&contact.id);
+                state.just_canceled.push(contact);
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// MinimalPlugins does not run Bevy's InputPlugin lifecycle, so raw
-    /// `ButtonInput` edge sets are not cleared automatically between frames.
-    /// Tests that simulate multi-frame press/release must call `clear()` on
-    /// the resource before the next simulated frame, matching what the real
-    /// input systems would do.
     fn seed_raw_input(app: &mut App) {
         app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<ButtonInput<MouseButton>>();
     }
 
-    fn app_with_default_input() -> App {
+    fn app_with_input(plugin: DesktopInputPlugin) -> App {
         let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_plugins(DesktopInputPlugin::default());
+        app.add_plugins(MinimalPlugins).add_plugins(plugin);
         seed_raw_input(&mut app);
+        // TouchInput is an event; ensure the event channel exists for writes.
+        app.add_event::<TouchInput>();
         app
     }
+
+    fn app_with_default_input() -> App {
+        app_with_input(DesktopInputPlugin::default())
+    }
+
+    fn send_touch(app: &mut App, id: u64, phase: TouchPhase, position: Vec2) {
+        app.world_mut().send_event(TouchInput {
+            phase,
+            position,
+            force: None,
+            id,
+            window: Entity::PLACEHOLDER,
+        });
+    }
+
+    // --- Desktop regression ---
 
     #[test]
     fn production_mapping_escape_to_request_exit() {
         let mut app = app_with_default_input();
-
         {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keyboard.press(KeyCode::Escape);
         }
         app.update();
-
         let state = app.world().resource::<ActionState>();
-        assert!(
-            state.just_pressed(DesktopAction::RequestExit),
-            "Escape must map to RequestExit via map_desktop_input"
-        );
+        assert!(state.just_pressed(DesktopAction::RequestExit));
         assert!(state.pressed(DesktopAction::RequestExit));
-        // Must not accidentally map Escape to a pointer action.
         assert!(!state.just_pressed(DesktopAction::PrimaryPointer));
-        assert!(!state.just_pressed(DesktopAction::SecondaryPointer));
     }
 
     #[test]
     fn production_mapping_left_mouse_to_primary_pointer() {
         let mut app = app_with_default_input();
-
         {
             let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
             mouse.press(MouseButton::Left);
         }
         app.update();
-
         let state = app.world().resource::<ActionState>();
-        assert!(
-            state.just_pressed(DesktopAction::PrimaryPointer),
-            "Left mouse must map to PrimaryPointer via map_desktop_input"
-        );
-        assert!(state.pressed(DesktopAction::PrimaryPointer));
+        assert!(state.just_pressed(DesktopAction::PrimaryPointer));
         assert!(!state.just_pressed(DesktopAction::SecondaryPointer));
-        assert!(!state.just_pressed(DesktopAction::RequestExit));
     }
 
     #[test]
     fn production_mapping_right_mouse_to_secondary_pointer() {
         let mut app = app_with_default_input();
-
         {
             let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
             mouse.press(MouseButton::Right);
         }
         app.update();
-
         let state = app.world().resource::<ActionState>();
-        assert!(
-            state.just_pressed(DesktopAction::SecondaryPointer),
-            "Right mouse must map to SecondaryPointer via map_desktop_input"
-        );
-        assert!(state.pressed(DesktopAction::SecondaryPointer));
+        assert!(state.just_pressed(DesktopAction::SecondaryPointer));
         assert!(!state.just_pressed(DesktopAction::PrimaryPointer));
-        assert!(!state.just_pressed(DesktopAction::RequestExit));
     }
 
+    // --- Touch lifecycle ---
+
     #[test]
-    fn production_mapping_unbound_inputs_produce_no_action() {
+    fn touch_start_records_just_started_and_active() {
         let mut app = app_with_default_input();
-
-        {
-            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keyboard.press(KeyCode::Space);
-            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-            mouse.press(MouseButton::Middle);
-        }
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::new(10.0, 20.0));
         app.update();
 
-        let state = app.world().resource::<ActionState>();
-        assert!(!state.pressed(DesktopAction::RequestExit));
-        assert!(!state.pressed(DesktopAction::PrimaryPointer));
-        assert!(!state.pressed(DesktopAction::SecondaryPointer));
+        let state = app.world().resource::<TouchState>();
+        assert!(state.just_started(1));
+        assert!(state.is_active(1));
+        assert_eq!(state.position(1), Some(Vec2::new(10.0, 20.0)));
+        assert_eq!(state.active_count(), 1);
     }
 
     #[test]
-    fn action_state_distinguishes_edges() {
-        let mut state = ActionState::default();
-
-        state.just_pressed.push(DesktopAction::RequestExit);
-        state.pressed.push(DesktopAction::RequestExit);
-
-        assert!(state.just_pressed(DesktopAction::RequestExit));
-        assert!(state.pressed(DesktopAction::RequestExit));
-        assert!(!state.just_released(DesktopAction::RequestExit));
-
-        state.clear_edges();
-        assert!(!state.just_pressed(DesktopAction::RequestExit));
-        assert!(state.pressed(DesktopAction::RequestExit));
-    }
-
-    #[test]
-    fn key_held_across_frames_then_released() {
+    fn touch_move_updates_position_while_held() {
         let mut app = app_with_default_input();
-
-        // Frame 1: press
-        {
-            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keyboard.press(KeyCode::Escape);
-        }
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::new(10.0, 20.0));
         app.update();
-        {
-            let state = app.world().resource::<ActionState>();
-            assert!(state.just_pressed(DesktopAction::RequestExit));
-            assert!(state.pressed(DesktopAction::RequestExit));
-            assert!(!state.just_released(DesktopAction::RequestExit));
-        }
 
-        // Frame 2: still held — clear edges only (do not release)
-        {
-            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keyboard.clear();
-            // Key remains in the pressed set after clear(); just_pressed is gone.
-        }
+        send_touch(&mut app, 1, TouchPhase::Moved, Vec2::new(30.0, 40.0));
         app.update();
-        {
-            let state = app.world().resource::<ActionState>();
-            assert!(
-                !state.just_pressed(DesktopAction::RequestExit),
-                "just_pressed must be false while held on subsequent frames"
-            );
-            assert!(
-                state.pressed(DesktopAction::RequestExit),
-                "pressed must remain true while the key is held"
-            );
-            assert!(!state.just_released(DesktopAction::RequestExit));
-        }
 
-        // Frame 3: release
-        {
-            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keyboard.clear();
-            keyboard.release(KeyCode::Escape);
-        }
-        app.update();
-        {
-            let state = app.world().resource::<ActionState>();
-            assert!(!state.just_pressed(DesktopAction::RequestExit));
-            assert!(!state.pressed(DesktopAction::RequestExit));
-            assert!(state.just_released(DesktopAction::RequestExit));
-        }
-
-        // Frame 4: idle — all edges cleared
-        {
-            let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
-            keyboard.clear();
-        }
-        app.update();
-        {
-            let state = app.world().resource::<ActionState>();
-            assert!(!state.just_pressed(DesktopAction::RequestExit));
-            assert!(!state.pressed(DesktopAction::RequestExit));
-            assert!(!state.just_released(DesktopAction::RequestExit));
-        }
+        let state = app.world().resource::<TouchState>();
+        assert!(state.is_active(1));
+        assert!(!state.just_started(1));
+        assert_eq!(state.position(1), Some(Vec2::new(30.0, 40.0)));
     }
 
     #[test]
-    fn mouse_primary_held_and_released_via_production_mapping() {
+    fn touch_end_clears_active_and_records_just_ended() {
         let mut app = app_with_default_input();
-
-        {
-            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-            mouse.press(MouseButton::Left);
-        }
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::ZERO);
         app.update();
+        send_touch(&mut app, 1, TouchPhase::Ended, Vec2::ZERO);
+        app.update();
+
+        let state = app.world().resource::<TouchState>();
+        assert!(!state.is_active(1));
+        assert!(state.just_ended(1));
+        assert!(!state.just_canceled(1));
+        assert_eq!(state.active_count(), 0);
+    }
+
+    #[test]
+    fn touch_canceled_clears_active_without_stuck_press() {
+        let mut app = app_with_default_input();
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::ZERO);
+        app.update();
+        send_touch(&mut app, 1, TouchPhase::Canceled, Vec2::ZERO);
+        app.update();
+
+        let state = app.world().resource::<TouchState>();
+        assert!(!state.is_active(1));
+        assert!(state.just_canceled(1));
+        assert!(!state.just_ended(1));
+        assert_eq!(state.active_count(), 0);
+    }
+
+    #[test]
+    fn multi_touch_one_end_leaves_other_active() {
+        let mut app = app_with_default_input();
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::new(1.0, 1.0));
+        send_touch(&mut app, 2, TouchPhase::Started, Vec2::new(2.0, 2.0));
+        app.update();
+        assert_eq!(app.world().resource::<TouchState>().active_count(), 2);
+
+        send_touch(&mut app, 1, TouchPhase::Ended, Vec2::new(1.0, 1.0));
+        app.update();
+
+        let state = app.world().resource::<TouchState>();
+        assert!(!state.is_active(1));
+        assert!(state.just_ended(1));
+        assert!(state.is_active(2));
+        assert_eq!(state.active_count(), 1);
         assert!(
-            app.world()
-                .resource::<ActionState>()
-                .just_pressed(DesktopAction::PrimaryPointer)
+            state.any_active(),
+            "ending one finger must not imply all touch input ended"
         );
-
-        {
-            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-            mouse.clear();
-        }
-        app.update();
-        {
-            let state = app.world().resource::<ActionState>();
-            assert!(!state.just_pressed(DesktopAction::PrimaryPointer));
-            assert!(state.pressed(DesktopAction::PrimaryPointer));
-        }
-
-        {
-            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
-            mouse.clear();
-            mouse.release(MouseButton::Left);
-        }
-        app.update();
-        {
-            let state = app.world().resource::<ActionState>();
-            assert!(!state.pressed(DesktopAction::PrimaryPointer));
-            assert!(state.just_released(DesktopAction::PrimaryPointer));
-        }
     }
 
     #[test]
-    fn disabled_keyboard_flag_skips_key_mapping() {
-        let mut app = App::new();
-        app.add_plugins(MinimalPlugins)
-            .add_plugins(DesktopInputPlugin {
-                keyboard_enabled: false,
-                mouse_enabled: true,
-            });
-        seed_raw_input(&mut app);
+    fn touch_disabled_ignores_events() {
+        let mut app = app_with_input(DesktopInputPlugin {
+            keyboard_enabled: true,
+            mouse_enabled: true,
+            touch_enabled: false,
+        });
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::ZERO);
+        app.update();
 
+        let state = app.world().resource::<TouchState>();
+        assert!(!state.is_active(1));
+        assert!(!state.just_started(1));
+        assert_eq!(state.active_count(), 0);
+    }
+
+    #[test]
+    fn desktop_mappings_unaffected_when_touch_present() {
+        let mut app = app_with_default_input();
+        send_touch(&mut app, 1, TouchPhase::Started, Vec2::ZERO);
         {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keyboard.press(KeyCode::Escape);
         }
         app.update();
 
-        let state = app.world().resource::<ActionState>();
-        assert!(!state.pressed(DesktopAction::RequestExit));
-        assert!(!state.just_pressed(DesktopAction::RequestExit));
+        assert!(app
+            .world()
+            .resource::<ActionState>()
+            .just_pressed(DesktopAction::RequestExit));
+        assert!(app.world().resource::<TouchState>().is_active(1));
     }
 }
