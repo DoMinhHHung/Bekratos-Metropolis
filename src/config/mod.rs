@@ -4,9 +4,6 @@
 //! input and diagnostics settings for the desktop shell. Values are
 //! conservative Bevy defaults with explicit project overrides only where
 //! needed for a readable first-run experience.
-//!
-//! Platform-specific assumptions are documented; mobile profiles are out of
-//! scope for M01-A–C.
 
 use bevy::prelude::*;
 use bevy::window::{PresentMode, WindowResolution};
@@ -19,22 +16,12 @@ use bevy::window::{PresentMode, WindowResolution};
 pub struct DesktopConfig {
     pub window: WindowConfig,
     /// Reserved for measured render settings (M01 config boundary).
-    /// Not read in production or tests yet; expect applies to all targets.
     #[expect(
         dead_code,
         reason = "intentional M01 config boundary; reserved for measured render settings in later milestones"
     )]
     pub render: RenderConfig,
     pub input: InputConfig,
-    /// Diagnostics boundary reserved for M01-D. Read by unit tests; production
-    /// consumer is intentionally deferred, so the expectation is non-test only.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "intentional M01-D config boundary; no production consumer until diagnostics systems land"
-        )
-    )]
     pub diagnostics: DiagnosticsConfig,
 }
 
@@ -56,8 +43,6 @@ impl Default for WindowConfig {
     fn default() -> Self {
         Self {
             title: "Bekratos Metropolis".to_string(),
-            // 1280×720 is a common, modest desktop default that fits most
-            // developer machines without assuming a particular display size.
             resolution: (1280, 720),
             resizable: true,
             present_mode: PresentMode::Fifo,
@@ -84,16 +69,21 @@ impl WindowConfig {
 /// yet; those require measured evidence (later milestones).
 #[derive(Debug, Clone, Default)]
 pub struct RenderConfig {
-    // Intentionally empty for M01-A–C. Placeholder for future measured settings.
+    // Intentionally empty. Placeholder for future measured settings.
 }
 
-/// Input subsystem options for the desktop path.
+/// Input subsystem options.
+///
+/// Flags are captured into plugin-internal state at construction time.
+/// Mutating this resource later does **not** reconfigure the plugins.
 #[derive(Debug, Clone)]
 pub struct InputConfig {
     /// Whether keyboard input is processed by the desktop input layer.
     pub keyboard_enabled: bool,
-    /// Whether mouse button / motion input is processed by the desktop input layer.
+    /// Whether mouse button input is processed by the desktop input layer.
     pub mouse_enabled: bool,
+    /// Whether touch input is processed by the mobile touch prototype.
+    pub touch_enabled: bool,
 }
 
 impl Default for InputConfig {
@@ -101,27 +91,21 @@ impl Default for InputConfig {
         Self {
             keyboard_enabled: true,
             mouse_enabled: true,
+            // Enabled by default so the prototype is active when events arrive;
+            // headless desktop runs simply never produce TouchInput events.
+            touch_enabled: true,
         }
     }
 }
 
 /// Diagnostics configuration boundary.
 ///
-/// The presence of this struct establishes the configuration surface for
-/// FPS / frame-time / simulation-tick instrumentation. Actual diagnostics
-/// plugins and systems belong to M01-D and are not enabled here.
+/// When `enabled` is true at app construction, frame-time diagnostics and the
+/// fixed-tick counter are registered. Default remains `false` so ordinary
+/// desktop runs pay no diagnostics cost.
 #[derive(Debug, Clone, Default)]
 pub struct DiagnosticsConfig {
-    /// When true, later work may enable FrameTimeDiagnosticsPlugin and related
-    /// systems. Currently always false so that M01-A–C introduce no runtime cost.
-    /// Read by unit tests; production consumer is deferred to M01-D.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "intentional M01-D field; no production consumer until diagnostics systems land"
-        )
-    )]
+    /// When true, register FPS/frame-time plugins and the fixed-tick counter.
     pub enabled: bool,
 }
 
@@ -140,8 +124,8 @@ mod tests {
 
         assert!(cfg.input.keyboard_enabled);
         assert!(cfg.input.mouse_enabled);
+        assert!(cfg.input.touch_enabled);
 
-        // Diagnostics must stay off until M01-D.
         assert!(!cfg.diagnostics.enabled);
     }
 
