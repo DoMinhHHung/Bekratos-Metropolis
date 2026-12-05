@@ -654,7 +654,9 @@ mod tests {
         assert!(state.just_canceled(1));
         assert!(!state.just_ended(1));
 
-        let remaining = state.contact(2).expect("contact 2 must remain after cancel of 1");
+        let remaining = state
+            .contact(2)
+            .expect("contact 2 must remain after cancel of 1");
         assert_eq!(remaining.id, 2);
         assert_eq!(remaining.position, Vec2::new(2.0, 2.0));
         assert_eq!(state.contacts().count(), 1);
