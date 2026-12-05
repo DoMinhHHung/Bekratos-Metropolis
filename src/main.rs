@@ -6,6 +6,7 @@
 
 mod app;
 mod config;
+mod diagnostics;
 mod input;
 
 fn main() {
