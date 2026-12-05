@@ -157,12 +157,20 @@ mod tests {
         {
             let mut keyboard = app.world_mut().resource_mut::<ButtonInput<KeyCode>>();
             keyboard.press(KeyCode::Escape);
+            let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
+            mouse.press(MouseButton::Left);
         }
         app.update();
 
         let state = app.world().resource::<ActionState>();
         assert!(!state.just_pressed(DesktopAction::RequestExit));
         assert!(!state.pressed(DesktopAction::RequestExit));
+        // Control: input systems ran; enabled mouse path still maps.
+        assert!(
+            state.just_pressed(DesktopAction::PrimaryPointer),
+            "mouse mapping must still work when keyboard is disabled via configure_project"
+        );
+        assert!(state.pressed(DesktopAction::PrimaryPointer));
     }
 
     #[test]
