@@ -9,34 +9,23 @@ use bevy::prelude::*;
 use bevy::window::WindowPlugin;
 
 use crate::config::DesktopConfig;
+use crate::diagnostics::RuntimeDiagnosticsPlugin;
 use crate::input::DesktopInputPlugin;
 
 /// Build the full desktop application.
-///
-/// Applies the default [`DesktopConfig`], registers Bevy's `DefaultPlugins`
-/// with the configured primary window, adds the desktop input plugin, and
-/// registers the initial camera startup system.
-///
-/// This function is the only place that should assemble the complete app for
-/// the desktop binary.
 pub fn build_app() -> App {
     build_app_with_config(DesktopConfig::default())
 }
 
 /// Build the application with an explicit configuration.
-///
-/// Useful for tests that want to assert behaviour under different defaults
-/// without touching global state.
 pub fn build_app_with_config(config: DesktopConfig) -> App {
     let mut app = App::new();
 
-    // Desktop-only: windowing / rendering. Not exercised by headless unit tests.
     app.add_plugins(DefaultPlugins.set(WindowPlugin {
         primary_window: Some(config.window.to_window()),
         ..default()
     }));
 
-    // Project-owned composition that is safe to unit-test without a display.
     configure_project(&mut app, config);
 
     app
@@ -44,29 +33,24 @@ pub fn build_app_with_config(config: DesktopConfig) -> App {
 
 /// Register project plugins, startup systems and the config resource.
 ///
-/// Extracted so headless tests can exercise the same insertion path that
-/// production uses, without constructing `DefaultPlugins` (which requires a
-/// display / GPU in normal CI environments).
-///
-/// `DesktopInputPlugin` captures `config.input.keyboard_enabled` /
-/// `mouse_enabled` into internal flags at construction time. Mutating the
-/// inserted `DesktopConfig` resource later does **not** reconfigure those flags.
+/// `DesktopInputPlugin` captures input enable flags at construction time.
+/// `RuntimeDiagnosticsPlugin` is added only when `config.diagnostics.enabled`
+/// is true — disabled builds pay no diagnostics system cost.
 fn configure_project(app: &mut App, config: DesktopConfig) {
     app.add_plugins(DesktopInputPlugin {
         keyboard_enabled: config.input.keyboard_enabled,
         mouse_enabled: config.input.mouse_enabled,
+        touch_enabled: config.input.touch_enabled,
     });
 
-    // Startup systems that establish the initial scene. The 3D camera is
-    // preserved from the pre-M01 minimal application.
-    app.add_systems(Startup, setup_camera);
+    if config.diagnostics.enabled {
+        app.add_plugins(RuntimeDiagnosticsPlugin);
+    }
 
-    // Store the applied config as a resource so later systems (and tests)
-    // can inspect the active settings without re-deriving them.
+    app.add_systems(Startup, setup_camera);
     app.insert_resource(config);
 }
 
-/// Spawn the initial 3D camera. Behaviour matches the pre-M01 main.rs.
 fn setup_camera(mut commands: Commands) {
     commands.spawn(Camera3d::default());
 }
@@ -74,19 +58,17 @@ fn setup_camera(mut commands: Commands) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{InputConfig, WindowConfig};
-    use crate::input::{ActionState, DesktopAction};
+    use crate::config::{DiagnosticsConfig, InputConfig, WindowConfig};
+    use crate::diagnostics::FixedTickCounter;
+    use crate::input::{ActionState, DesktopAction, TouchState};
+    use bevy::input::touch::{TouchInput, TouchPhase};
     use bevy::input::ButtonInput;
 
-    /// Headless composition using the same project-owned path as production.
-    ///
-    /// Does **not** construct `DefaultPlugins` / a real window. Coverage is
-    /// limited to `configure_project` (input plugin + config resource + camera
-    /// startup registration).
     fn headless_project_app(config: DesktopConfig) -> App {
         let mut app = App::new();
         app.add_plugins(MinimalPlugins);
         configure_project(&mut app, config);
+        app.add_event::<TouchInput>();
         app
     }
 
@@ -100,59 +82,76 @@ mod tests {
         let mut app = headless_project_app(DesktopConfig::default());
         app.update();
 
-        assert!(
-            app.world().get_resource::<ActionState>().is_some(),
-            "DesktopInputPlugin must insert ActionState"
-        );
-        assert!(
-            app.world().get_resource::<DesktopConfig>().is_some(),
-            "configure_project must insert DesktopConfig"
-        );
-        // Startup system must have spawned the initial 3D camera.
+        assert!(app.world().get_resource::<ActionState>().is_some());
+        assert!(app.world().get_resource::<TouchState>().is_some());
+        assert!(app.world().get_resource::<DesktopConfig>().is_some());
         let mut cameras = app.world_mut().query::<&Camera3d>();
-        assert_eq!(
-            cameras.iter(app.world()).count(),
-            1,
-            "setup_camera must spawn exactly one Camera3d"
+        assert_eq!(cameras.iter(app.world()).count(), 1);
+    }
+
+    #[test]
+    fn diagnostics_disabled_by_default_skips_fixed_tick_resource() {
+        let mut app = headless_project_app(DesktopConfig::default());
+        app.update();
+        assert!(
+            app.world().get_resource::<FixedTickCounter>().is_none(),
+            "default diagnostics.enabled=false must not register FixedTickCounter"
+        );
+        assert!(!app.world().resource::<DesktopConfig>().diagnostics.enabled);
+    }
+
+    #[test]
+    fn diagnostics_enabled_registers_fixed_tick_counter() {
+        let cfg = DesktopConfig {
+            diagnostics: DiagnosticsConfig { enabled: true },
+            ..DesktopConfig::default()
+        };
+        let mut app = headless_project_app(cfg);
+        app.update();
+        assert!(
+            app.world().get_resource::<FixedTickCounter>().is_some(),
+            "diagnostics.enabled=true must register FixedTickCounter via configure_project"
         );
     }
 
     #[test]
-    fn configure_project_inserts_supplied_config_resource() {
-        // Exercises the actual insertion path used by build_app_with_config
-        // (via configure_project). Does not claim to cover DefaultPlugins.
+    fn config_touch_disabled_via_configure_project() {
         let cfg = DesktopConfig {
-            window: WindowConfig {
-                title: "test-title".to_string(),
-                resolution: (800, 600),
-                ..WindowConfig::default()
+            input: InputConfig {
+                keyboard_enabled: true,
+                mouse_enabled: true,
+                touch_enabled: false,
             },
             ..DesktopConfig::default()
         };
+        let mut app = headless_project_app(cfg);
+        seed_raw_input(&mut app);
 
-        let mut app = headless_project_app(cfg.clone());
+        app.world_mut().send_event(TouchInput {
+            phase: TouchPhase::Started,
+            position: Vec2::ZERO,
+            force: None,
+            id: 7,
+            window: Entity::PLACEHOLDER,
+        });
         app.update();
 
-        let stored = app.world().resource::<DesktopConfig>();
-        assert_eq!(stored.window.title, "test-title");
-        assert_eq!(stored.window.resolution, (800, 600));
-        assert!(stored.input.keyboard_enabled);
-        assert!(!stored.diagnostics.enabled);
+        assert!(
+            !app.world().resource::<TouchState>().is_active(7),
+            "touch_enabled=false via configure_project must ignore TouchInput"
+        );
     }
 
     #[test]
     fn config_keyboard_disabled_is_honoured_via_configure_project() {
-        // Exercises the real composition path: config → configure_project →
-        // DesktopInputPlugin flags → map_desktop_input. Does not construct
-        // DesktopInputPlugin directly.
         let cfg = DesktopConfig {
             input: InputConfig {
                 keyboard_enabled: false,
                 mouse_enabled: true,
+                touch_enabled: true,
             },
             ..DesktopConfig::default()
         };
-
         let mut app = headless_project_app(cfg);
         seed_raw_input(&mut app);
 
@@ -163,10 +162,24 @@ mod tests {
         app.update();
 
         let state = app.world().resource::<ActionState>();
-        assert!(
-            !state.just_pressed(DesktopAction::RequestExit),
-            "keyboard_enabled=false via configure_project must suppress RequestExit"
-        );
+        assert!(!state.just_pressed(DesktopAction::RequestExit));
         assert!(!state.pressed(DesktopAction::RequestExit));
+    }
+
+    #[test]
+    fn configure_project_inserts_supplied_config_resource() {
+        let cfg = DesktopConfig {
+            window: WindowConfig {
+                title: "test-title".to_string(),
+                resolution: (800, 600),
+                ..WindowConfig::default()
+            },
+            ..DesktopConfig::default()
+        };
+        let mut app = headless_project_app(cfg.clone());
+        app.update();
+        let stored = app.world().resource::<DesktopConfig>();
+        assert_eq!(stored.window.title, "test-title");
+        assert_eq!(stored.window.resolution, (800, 600));
     }
 }
