@@ -169,7 +169,11 @@ mod tests {
         let store = app.world().resource::<DiagnosticsStore>();
         assert!(store.get(&FrameTimeDiagnosticsPlugin::FPS).is_some());
         assert!(store.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).is_some());
-        assert!(store.get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT).is_some());
+        assert!(
+            store
+                .get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT)
+                .is_some()
+        );
         assert!(store.get(&FIXED_TICK_COUNT).is_some());
     }
 

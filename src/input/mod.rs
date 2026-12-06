@@ -54,17 +54,35 @@ pub struct ActionState {
 }
 
 impl ActionState {
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional consumer API for future systems; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional consumer API for future systems; exercised by unit tests"
+        )
+    )]
     pub fn just_pressed(&self, action: DesktopAction) -> bool {
         self.just_pressed.contains(&action)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional consumer API for future systems; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional consumer API for future systems; exercised by unit tests"
+        )
+    )]
     pub fn pressed(&self, action: DesktopAction) -> bool {
         self.pressed.contains(&action)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional consumer API for future systems; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional consumer API for future systems; exercised by unit tests"
+        )
+    )]
     pub fn just_released(&self, action: DesktopAction) -> bool {
         self.just_released.contains(&action)
     }
@@ -111,47 +129,101 @@ pub struct TouchState {
 }
 
 impl TouchState {
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn contacts(&self) -> impl Iterator<Item = &TouchContact> {
         self.active.values()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn contact(&self, id: u64) -> Option<&TouchContact> {
         self.active.get(&id)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn active_count(&self) -> usize {
         self.active.len()
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn is_active(&self, id: u64) -> bool {
         self.active.contains_key(&id)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn position(&self, id: u64) -> Option<Vec2> {
         self.active.get(&id).map(|c| c.position)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn just_started(&self, id: u64) -> bool {
         self.just_started.iter().any(|c| c.id == id)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn just_ended(&self, id: u64) -> bool {
         self.just_ended.iter().any(|c| c.id == id)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn just_canceled(&self, id: u64) -> bool {
         self.just_canceled.iter().any(|c| c.id == id)
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "intentional touch consumer API; exercised by unit tests"))]
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "intentional touch consumer API; exercised by unit tests"
+        )
+    )]
     pub fn any_active(&self) -> bool {
         !self.active.is_empty()
     }
@@ -493,7 +565,11 @@ mod tests {
             mouse.press(MouseButton::Left);
         }
         app.update();
-        assert!(app.world().resource::<ActionState>().just_pressed(DesktopAction::PrimaryPointer));
+        assert!(
+            app.world()
+                .resource::<ActionState>()
+                .just_pressed(DesktopAction::PrimaryPointer)
+        );
         {
             let mut mouse = app.world_mut().resource_mut::<ButtonInput<MouseButton>>();
             mouse.clear();
@@ -575,8 +651,20 @@ mod tests {
         let mut app = app_with_default_input();
         let window_a = Entity::from_bits(42);
         let window_b = Entity::from_bits(99);
-        send_touch_on_window(&mut app, 1, TouchPhase::Started, Vec2::new(10.0, 20.0), window_a);
-        send_touch_on_window(&mut app, 2, TouchPhase::Started, Vec2::new(30.0, 40.0), window_b);
+        send_touch_on_window(
+            &mut app,
+            1,
+            TouchPhase::Started,
+            Vec2::new(10.0, 20.0),
+            window_a,
+        );
+        send_touch_on_window(
+            &mut app,
+            2,
+            TouchPhase::Started,
+            Vec2::new(30.0, 40.0),
+            window_b,
+        );
         app.update();
         let state = app.world().resource::<TouchState>();
         let c1 = state.contact(1).expect("contact 1");
@@ -715,15 +803,31 @@ mod tests {
         let window_a = Entity::from_bits(11);
         let window_b = Entity::from_bits(22);
 
-        send_touch_on_window(&mut app, 1, TouchPhase::Started, Vec2::new(1.0, 1.0), window_a);
+        send_touch_on_window(
+            &mut app,
+            1,
+            TouchPhase::Started,
+            Vec2::new(1.0, 1.0),
+            window_a,
+        );
         app.update();
         {
-            let c = app.world().resource::<TouchState>().contact(1).expect("active");
+            let c = app
+                .world()
+                .resource::<TouchState>()
+                .contact(1)
+                .expect("active");
             assert_eq!(c.window, window_a);
             assert_eq!(c.position, Vec2::new(1.0, 1.0));
         }
 
-        send_touch_on_window(&mut app, 1, TouchPhase::Started, Vec2::new(9.0, 9.0), window_b);
+        send_touch_on_window(
+            &mut app,
+            1,
+            TouchPhase::Started,
+            Vec2::new(9.0, 9.0),
+            window_b,
+        );
         app.update();
 
         let state = app.world().resource::<TouchState>();
@@ -771,7 +875,11 @@ mod tests {
             keyboard.press(KeyCode::Escape);
         }
         app.update();
-        assert!(app.world().resource::<ActionState>().just_pressed(DesktopAction::RequestExit));
+        assert!(
+            app.world()
+                .resource::<ActionState>()
+                .just_pressed(DesktopAction::RequestExit)
+        );
         assert!(app.world().resource::<TouchState>().is_active(1));
     }
 }
