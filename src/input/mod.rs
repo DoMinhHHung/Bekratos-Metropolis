@@ -54,6 +54,7 @@ pub struct ActionState {
 }
 
 impl ActionState {
+    /// True if the action transitioned to pressed on this frame only (edge).
     #[cfg_attr(
         not(test),
         expect(
@@ -65,6 +66,7 @@ impl ActionState {
         self.just_pressed.contains(&action)
     }
 
+    /// True if the action is currently held (includes the just-pressed frame).
     #[cfg_attr(
         not(test),
         expect(
@@ -76,6 +78,7 @@ impl ActionState {
         self.pressed.contains(&action)
     }
 
+    /// True if the action transitioned to released on this frame only (edge).
     #[cfg_attr(
         not(test),
         expect(
@@ -87,6 +90,7 @@ impl ActionState {
         self.just_released.contains(&action)
     }
 
+    /// Clear just_pressed / just_released only; does not clear held `pressed`.
     fn clear_edges(&mut self) {
         self.just_pressed.clear();
         self.just_released.clear();
@@ -235,7 +239,11 @@ impl TouchState {
     }
 }
 
-/// Desktop + optional touch mapping; flags captured at construction.
+/// Registers desktop and optional touch mapping systems.
+///
+/// `keyboard_enabled` / `mouse_enabled` / `touch_enabled` are captured into
+/// [`InputPluginFlags`] at plugin build time. Mutating `DesktopConfig` later
+/// does **not** reconfigure these flags.
 #[derive(Debug, Clone)]
 pub struct DesktopInputPlugin {
     pub keyboard_enabled: bool,
@@ -397,6 +405,10 @@ fn map_touch_input(
 mod tests {
     use super::*;
 
+    /// MinimalPlugins does not run Bevy InputPlugin edge cleanup between frames.
+    /// Tests that hold an input across frames must call `ButtonInput::clear()` to
+    /// drop per-frame just_pressed/just_released edges while keeping the key in
+    /// the pressed set; call `release` only when simulating an actual release.
     fn seed_raw_input(app: &mut App) {
         app.init_resource::<ButtonInput<KeyCode>>();
         app.init_resource::<ButtonInput<MouseButton>>();
