@@ -51,6 +51,8 @@ fn increment_fixed_tick_counter(
 mod tests {
     use super::*;
     use bevy::diagnostic::DiagnosticsStore;
+    use bevy::time::TimeUpdateStrategy;
+    use std::time::Duration;
 
     fn headless_with_diagnostics() -> App {
         let mut app = App::new();
@@ -81,8 +83,6 @@ mod tests {
 
     #[test]
     fn fixed_tick_counter_tracks_n_explicit_fixed_updates() {
-        // Deterministic multi-tick path: N FixedUpdate runs => count == N.
-        // (ManualDuration under MinimalPlugins did not drive FixedUpdate in CI.)
         let mut app = headless_with_diagnostics();
         assert_eq!(app.world().resource::<FixedTickCounter>().count, 0);
 
@@ -94,6 +94,54 @@ mod tests {
 
         app.world_mut().run_schedule(Update);
         assert_eq!(app.world().resource::<FixedTickCounter>().count, N);
+    }
+
+    /// Drive FixedTickCounter through Bevy's real fixed-time loop via `app.update()`.
+    ///
+    /// Previous ManualDuration attempt used the default 64 Hz timestep but reported
+    /// 0 ticks: with only MinimalPlugins, a large first-frame ManualDuration can be
+    /// clamped / not yet applied the same way as an explicit test-local `Time<Fixed>`.
+    /// Here we set a test-only fixed period (100 ms) and ManualDuration so the
+    /// RunFixedMainLoop path under `app.update()` is exercised deterministically.
+    /// Production default timestep is not changed.
+    #[test]
+    fn fixed_tick_counter_accumulates_via_manual_time_and_app_update() {
+        let mut app = headless_with_diagnostics();
+
+        // Test-local fixed timestep only (does not alter project defaults).
+        const FIXED_MS: u64 = 100;
+        app.insert_resource(Time::<Fixed>::from_seconds(FIXED_MS as f64 / 1000.0));
+
+        // Warm-up: initialize time resources with a zero-length step.
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::ZERO));
+        app.update();
+        assert_eq!(
+            app.world().resource::<FixedTickCounter>().count,
+            0,
+            "zero ManualDuration must not advance fixed ticks"
+        );
+
+        // Large step: exactly 3 fixed periods (300 ms / 100 ms).
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            FIXED_MS * 3,
+        )));
+        app.update();
+        let after_large = app.world().resource::<FixedTickCounter>().count;
+        assert_eq!(
+            after_large, 3,
+            "300ms at 100ms fixed period must run exactly 3 FixedUpdate ticks via app.update()"
+        );
+
+        // Sub-timestep step: no additional fixed ticks.
+        app.insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_millis(
+            FIXED_MS / 2,
+        )));
+        app.update();
+        assert_eq!(
+            app.world().resource::<FixedTickCounter>().count,
+            after_large,
+            "50ms step at 100ms fixed period must not advance FixedTickCounter"
+        );
     }
 
     #[test]
@@ -131,11 +179,7 @@ mod tests {
         let store = app.world().resource::<DiagnosticsStore>();
         assert!(store.get(&FrameTimeDiagnosticsPlugin::FPS).is_some());
         assert!(store.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).is_some());
-        assert!(
-            store
-                .get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT)
-                .is_some()
-        );
+        assert!(store.get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT).is_some());
         assert!(store.get(&FIXED_TICK_COUNT).is_some());
     }
 
