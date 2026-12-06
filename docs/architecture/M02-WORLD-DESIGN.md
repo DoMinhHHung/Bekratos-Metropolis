@@ -1,27 +1,28 @@
 # M02 World and Terrain — Architecture Design Proposal
 
-**Status:** Discovery / design only. Not approved for implementation.
-**Scope:** Coordinate model, terrain storage interface, camera architecture, selection/spatial queries, chunking analysis.
-**Constraints:** No new dependencies without evidence; no Bevy upgrade; keep authoritative world data separate from rendering; simulation independent of render FPS; avoid premature abstraction; no gameplay/simulation/networking/persistence implementation.
+**Status:** Discovery / design only. Revised after independent review (F-01…F-07). Not approved for implementation.
+**Scope:** Coordinate model, terrain storage interface, camera architecture, selection, chunking analysis.
+**Constraints:** No new dependencies without evidence; no Bevy upgrade; authoritative world data separate from rendering; simulation independent of render FPS; avoid premature abstraction; no gameplay/simulation/networking/persistence implementation.
 
-Starting HEAD: `facd162b0d3e7614484adaf7a5ee9f3837ad122c` (main).
+Document history:
+- Initial proposal at `facd162…` → commit `69c0792…`
+- This revision addresses review findings F-01 through F-07.
 
 ---
 
 ## 1. Current architecture audit
 
-### Repository state (verified against source)
+### Repository state (verified against source at design time)
 
 | Area | Current state |
 |------|---------------|
 | Entry | `src/main.rs` thin; calls `app::build_app().run()` |
 | Composition | `src/app/mod.rs`: `DefaultPlugins` + `WindowPlugin`, `DesktopInputPlugin`, optional `RuntimeDiagnosticsPlugin`, single `Camera3d::default()` on Startup |
-| Config | `src/config/mod.rs`: `DesktopConfig` (window / render placeholder / input / diagnostics). RenderConfig intentionally empty |
-| Input | `src/input/mod.rs`: `ActionState` + `DesktopAction` (RequestExit, PrimaryPointer, SecondaryPointer); `TouchState` keyed by Bevy touch id; plugins capture enable flags at construction |
+| Config | `src/config/mod.rs`: `DesktopConfig` (window / empty RenderConfig / input / diagnostics) |
+| Input | `src/input/mod.rs`: see §5.1 audit below |
 | Diagnostics | Fixed-tick counter on `FixedUpdate` only; frame diagnostics optional |
-| World / terrain / camera controls / selection / chunks | **Absent.** No world types, no height data, no pan/orbit, no raycast selection, no chunk resources |
+| World / terrain / camera controls / selection / chunks | **Absent** |
 | Dependencies | Bevy 0.19 (feature-selected to avoid `zstd_rust`); no extra crates |
-| Docs | `docs/architecture/OVERVIEW.md` states principles only; M02 checklist in `docs/milestones/M02-world.md` and roadmap |
 
 ### Relevant principles already recorded
 
@@ -31,14 +32,14 @@ Starting HEAD: `facd162b0d3e7614484adaf7a5ee9f3837ad122c` (main).
 - PC + mobile with platform-appropriate input.
 - Significant decisions go into ADRs.
 
-### Bevy 0.19.1 facts used
+### Bevy 0.19.1 facts used (verified)
 
-- Coordinate system: right-handed, **Y-up**, camera “forward” = **−Z** (documented on `Camera3d` / Transform direction helpers).
-- `Transform` / `GlobalTransform` are `f32` (`Vec3`).
-- `Camera::viewport_to_world` returns a `Ray3d` for screen → world rays (usable for selection).
-- Default fixed timestep remains Bevy’s; project already measures fixed ticks separately from frames.
+- Coordinate system: right-handed, **Y-up**, camera “forward” = **−Z**.
+- `Transform` / `GlobalTransform` use `f32` (`Vec3`).
+- `Camera::viewport_to_world(&self, camera_transform: &GlobalTransform, viewport_position: Vec2) -> Result<Ray3d, ViewportConversionError>` (Bevy 0.19 API; returns `Ray3d` with `origin: Vec3` and `direction: Dir3`).
+- Default fixed timestep unchanged; project already separates fixed ticks from frames.
 
-No floating-origin, double-precision transform, or large-world plugin is present. Adding one would be a new dependency decision.
+No floating-origin plugin is present. Adding one remains a later dependency decision.
 
 ---
 
@@ -46,412 +47,507 @@ No floating-origin, double-precision transform, or large-world plugin is present
 
 ### 2.1 Axes and handedness
 
-**Recommendation:** Align world coordinates with Bevy’s render space for the presentation layer:
+**Recommendation:** Align authoritative world axes with Bevy presentation space for M02:
 
 - **+X** right
 - **+Y** up
-- **+Z** “into the screen” / south-ish if we adopt a map convention; camera looks toward −Z
+- **+Z** depth (camera looks toward −Z)
 
-Authoritative simulation may use the same axis names or a thin conversion layer; the conversion must be explicit and tested.
-
-**Alternatives considered**
+**Alternatives**
 
 | Option | Pros | Cons |
 |--------|------|------|
-| A. Match Bevy (Y-up, RH, forward −Z) | Zero conversion cost for meshes/cameras; matches glTF/Bevy ecosystem after conversion options | City-builder mental model often “map XY, height Z” |
-| B. Map-plane XY, height Z (Z-up) | Familiar for 2.5D city builders and many GIS tools | Requires continuous conversion to Bevy Transform; risk of bugs at boundaries |
+| A. Match Bevy (Y-up, RH, forward −Z) | No axis conversion for meshes/cameras | Less familiar to some city-builder / GIS mental models |
+| B. Map-plane XY, height Z (Z-up) | Familiar for 2.5D / GIS | Continuous conversion; higher bug risk |
 
-**Recommended:** Option A for presentation and for the first authoritative types. Document a single `WorldPos` that is numerically identical to Bevy world space for M02. Revisit Z-up only if tooling or asset pipelines force it (owner decision).
+**Recommended:** Option A. Revisit Z-up only if tooling forces it (owner decision).
 
-### 2.2 World unit and real-world interpretation
+### 2.2 World unit
 
-**Recommendation (product decision required):** 1 world unit = **1 metre**.
+**Recommendation (owner decision):** 1 world unit = **1 metre**.
 
-Rationale (Cities: Skylines scale reference):
+Rationale: Cities: Skylines scale (cell ≈ 8 m; tile ≈ 1.92 km; full map ≈ 17.28 km). A 10–20 km playable extent is a realistic large-city target. Zoning cell size is independent (see §6.1).
 
-- CS1 cell ≈ 8 m; tile ≈ 1.92 km; full map ≈ 17.28 km.
-- A 10–20 km playable extent is a realistic large-city target.
-- 1 m unit keeps road widths, building footprints and citizen scales in human-readable numbers.
+### 2.3 Numeric representation
 
-If the owner prefers a coarser grid (e.g. 1 unit = 1 m but zoning cells of 8 m), that is a higher-level design choice; the coordinate unit itself should still be metres.
+| Layer | Representation | Notes |
+|-------|----------------|-------|
+| Authoritative positions | `f64` components in `WorldPos` | City scale; headroom for geometry |
+| Terrain sample storage | `f32` heights (metres) | Memory; see §4.5 |
+| Presentation | Bevy `f32` `Transform` / `GlobalTransform` | Engine constraint |
 
-### 2.3 Numeric representation and precision
+**Alternatives:** pure `f32`; fixed-point; floating origin (`big_space` et al.).
 
-**Authoritative simulation coordinates**
+**Recommended for M02:** `f64` authoritative positions, `f32` sample storage and Bevy transforms. No floating origin and no new crates in M02.
 
-- Prefer a dedicated type, e.g. `WorldPos { x: f64, y: f64, z: f64 }` or `WorldPos(Vec3)` with documented precision rules.
-- For city scale (≤ ~20 km), `f32` already has centimetre-level precision near the origin and still sub-metre precision at ±10 km. `f64` gives headroom and simplifies future larger maps or high-precision road geometry.
+### 2.4 Coordinate origins (F-03)
 
-**Presentation / Bevy transforms**
+Four distinct concepts — do not collapse them:
 
-- Remain `f32` `Transform` / `GlobalTransform`.
-- Conversion: authoritative → presentation must be explicit (`WorldPos::to_bevy()` / `from_bevy()`).
+| Origin | Meaning | Who owns it |
+|--------|---------|-------------|
+| **Global world origin** | The single fixed (0,0,0) of authoritative `WorldPos`. Never moves during a session. | World types |
+| **Map-local origin** | Offset of a loaded map’s data relative to global world origin (e.g. map file stores samples in local space; loader applies `map_origin: WorldPos`). | Map load path (future); M02 test maps may use identity |
+| **Terrain elevation datum** | Vertical reference for height samples (usually Y = 0 at “sea level” or mean ground). Independent of horizontal origin. | Height data |
+| **Chunk coordinate origin** | Chunk (0,0) covers the global world region whose min corner is at global (0,0) in XZ when using the chosen chunk extent; see Euclidean division rules. | Chunk helpers |
 
-**Alternatives**
+**Map creation / loading implications**
 
-| Option | Precision | Memory | Complexity | When needed |
-|--------|-----------|--------|------------|-------------|
-| A. `f32` everywhere | Adequate for ≤ ~10–20 km near origin | Lowest | Lowest | Prototype / M02 |
-| B. `f64` authoritative, `f32` presentation | High | Modest | Thin conversion | Recommended baseline |
-| C. Integer centimetres / millimetres + fixed-point | Exact, deterministic | Low–medium | Higher API surface | If determinism is critical early |
-| D. Floating origin / grid (e.g. big_space) | Extreme scale | Extra systems | Dependency + integration | Later, if map size or camera distance demands it |
+- A map asset may be authored in map-local coordinates.
+- Loading applies an explicit `map_origin` (global `WorldPos`) so map-local never silently redefines global meaning.
+- Multiple maps (if ever) each have their own `map_origin`; global space remains one continuum.
+- M02 test maps should document whether they use identity `map_origin` or a non-zero offset.
 
-**Recommended for M02:** Option B (`f64` authoritative positions, `f32` for Bevy). Do **not** introduce floating origin or a new crate yet. Document the scale at which `f32` presentation error becomes visible and schedule a revisit.
+**Playable bounds** are soft limits in global space (e.g. half-extent), enforced by systems, not by the coordinate type.
 
-### 2.4 Origin, negatives, bounds, overflow
+### 2.5 Safe coordinate APIs (F-02)
 
-- **Origin:** (0, 0, 0) at the centre of the playable map (or map corner—owner choice). Centre origin keeps magnitudes smaller and is friendlier to `f32` presentation.
-- **Negative coordinates:** Fully supported. Chunk and grid conversion must use floor-division that is correct for negatives (Rust `div_euclid` / `rem_euclid`).
-- **Bounds:** Soft playable bounds (e.g. ±8 km) enforced by systems, not by type. Hard clamp vs soft rejection is a product decision; prefer soft rejection + diagnostic for M02.
-- **Overflow:** `f64` will not overflow at city scale. Integer chunk indices use `i32` (or `i64` if maps grow); document max chunk index.
+Do **not** silently saturate, wrap, or NaN-propagate. Prefer checked constructors and conversion functions that return explicit errors.
 
-### 2.5 Grid / cell conversion
-
-Illustrative API (not implemented):
+Illustrative error type and API (not implemented):
 
 ```rust
-/// Authoritative world position (metres, Y-up).
+/// Authoritative world position (metres, Y-up). Components must be finite.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldPos {
-    pub x: f64,
-    pub y: f64,
-    pub z: f64,
+    x: f64,
+    y: f64,
+    z: f64,
 }
 
-/// Discrete cell on a uniform grid (e.g. zoning or terrain sample).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct CellCoord {
-    pub x: i32,
-    pub z: i32, // horizontal plane; Y is height
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WorldCoordError {
+    NonFinite,
+    InvalidSize,           // cell/chunk size <= 0 or non-finite
+    IntegerOverflow,       // f64 -> i32 (or i64) out of range
+    Float32Overflow,       // f64 magnitude not representable in finite f32
+    OutOfTerrainBounds,    // explicit policy for height queries (see §4.4)
 }
 
 impl WorldPos {
-    pub fn to_cell(self, cell_size_m: f64) -> CellCoord { /* floor div, negative-safe */ }
-    pub fn from_cell_center(cell: CellCoord, cell_size_m: f64) -> Self { /* ... */ }
-    pub fn to_bevy(self) -> Vec3 { Vec3::new(self.x as f32, self.y as f32, self.z as f32) }
-    pub fn from_bevy(v: Vec3) -> Self { Self { x: v.x as f64, y: v.y as f64, z: v.z as f64 } }
+    /// Returns error if any component is NaN or infinite.
+    pub fn try_new(x: f64, y: f64, z: f64) -> Result<Self, WorldCoordError>;
+
+    pub fn x(self) -> f64;
+    pub fn y(self) -> f64;
+    pub fn z(self) -> f64;
+
+    /// Floor division into discrete cells. `cell_size_m` must be finite and > 0.
+    /// Uses Euclidean floor so negatives are consistent:
+    ///   cell = floor(world / size)  via div_euclid semantics.
+    pub fn to_cell(self, cell_size_m: f64) -> Result<CellCoord, WorldCoordError>;
+
+    pub fn from_cell_center(cell: CellCoord, cell_size_m: f64) -> Result<Self, WorldCoordError>;
+
+    /// Lossy: f64 -> f32. Errors if any component is non-finite or exceeds
+    /// finite f32 range (approx ±3.4e38). Subnormal / rounding loss is allowed
+    /// and is not an error; callers that need bounds should check magnitude first.
+    pub fn try_to_bevy_vec3(self) -> Result<bevy::math::Vec3, WorldCoordError>;
+
+    /// From presentation space. Always succeeds for finite Vec3; result is finite.
+    pub fn from_bevy_vec3(v: bevy::math::Vec3) -> Self;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct CellCoord { pub x: i32, pub z: i32 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ChunkCoord { pub x: i32, pub z: i32 }
+
+impl ChunkCoord {
+    pub fn from_world(pos: WorldPos, chunk_extent_m: f64) -> Result<Self, WorldCoordError>;
+    pub fn neighbors(self) -> [ChunkCoord; 8];
 }
 ```
 
-Cell size (e.g. 1 m, 2 m, 8 m) is a product parameter; keep it configurable and tested.
+**Lossy conversions (explicit)**
+
+| Conversion | Loss | Handling |
+|------------|------|----------|
+| `f64` → `f32` (`try_to_bevy_vec3`) | Rounding; possible overflow to non-finite | Checked; error on non-finite or out-of-range |
+| World → cell / chunk | Quantization to grid | Documented Euclidean floor; size validated |
+| Cell centre → world | Exact for the chosen size (within f64) | Size validated |
+| Height sample `f32` → sample `f64` | Promotion; no new information | Always safe |
+| Bilinear interpolation in `f64` | Floating-point rounding | Tolerance-based equality only (§7) |
+
+**Negative floor semantics:** All grid conversions use Euclidean division (`div_euclid` / equivalent) so that cell/chunk indices step uniformly across zero.
+
+**Integer overflow:** Converting a world coordinate to `i32` cell/chunk index must fail with `IntegerOverflow` when the mathematical floor is outside `i32::MIN..=i32::MAX`. Do not wrap.
 
 ### 2.6 Authoritative vs presentation
 
-| Concern | Authoritative | Presentation |
-|---------|---------------|--------------|
-| Types | `WorldPos`, `CellCoord`, terrain samples, future road nodes | `Transform`, meshes, camera |
-| Schedule | Prefer FixedUpdate / fixed systems | Update / render |
-| Precision | `f64` (or fixed-point later) | `f32` |
-| Dependency | Must not read render FPS or camera | May read world for display only |
-
-Camera and selection convert screen ↔ world via Bevy’s camera APIs, then map into authoritative `WorldPos`.
+| Concern | Authoritative (`world`) | Presentation |
+|---------|-------------------------|--------------|
+| Types | `WorldPos`, `CellCoord`, `ChunkCoord`, height samples | `Transform`, meshes, camera, input |
+| Schedule | Prefer fixed / sim schedules | Update / render |
+| Bevy dependency | **None** in the `world` module | Bevy + `world` |
+| Identifiers | Domain IDs only if needed (see §5); **no `Entity`**) | Bevy `Entity` |
 
 ### 2.7 Large-world / floating origin
 
-**Decision for M02:** Not required. City-scale maps stay within comfortable `f32` relative precision if the camera stays near the origin or the origin is recentred infrequently by design. Introduce floating origin (or `big_space`-style grids) only after measured precision problems or a product decision for continental-scale maps. Any such dependency needs an ADR and owner approval.
+**M02:** Not required. Revisit only after measured `f32` presentation error or a product decision for much larger extents. Any dependency needs an ADR and owner approval.
 
 ---
 
-## 3. Terrain data
+## 3. Domain / Bevy boundary (F-01)
 
-### Goals
+### Rules
 
-- Height sampling that is deterministic given the same data + query.
-- Independent of rendered meshes (meshes are derived views).
-- Boundary behaviour defined (clamp, extrapolate, or error).
+- The `world` module (coordinates, height data, chunk indices) must not depend on Bevy ECS, rendering, or input.
+- Authoritative APIs must not take or return `bevy::prelude::Entity`.
+- Do not introduce a generic `SpatialQuery` trait that returns `Entity` or other Bevy types in M02.
+- Selection and camera live outside `world` and may use Bevy types at the presentation boundary only.
 
-### Alternatives
+### Identifiers
 
-| Option | Storage | Sampling | Pros | Cons |
-|--------|---------|----------|------|------|
-| A. Uniform height grid (`Vec<f32>` or chunked) | Dense | Bilinear / nearest | Simple, cache-friendly, deterministic | Memory for large maps; flat resolution |
-| B. Sparse heightmap + default | HashMap / chunk map | Same | Memory for sparse maps | More complex neighbour logic |
-| C. Procedural + seed only | None stored | Noise function | Tiny memory | Harder exact determinism across platforms; less editable |
-
-**Recommended for M02 prototype:** Option A, chunk-backed uniform grid (see §5). Height stored as `f32` metres (or `f64` if matching `WorldPos`). Sampling interface:
+If M02 needs a stable handle for a picked point or a loaded chunk slot, use a **domain-owned** ID, e.g.:
 
 ```rust
-pub trait HeightSampler {
-    /// Height at world XZ; Y is up. Behaviour outside bounds is defined by implementor.
-    fn height_at(&self, x: f64, z: f64) -> f64;
-    fn bounds(&self) -> WorldBounds; // or Option
-}
-
-// Concrete prototype
-pub struct HeightGrid {
-    // origin, cell_size, width, depth, samples: Vec<f32> or chunk store
-}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ChunkId(pub u64); // or simply ChunkCoord as the key
 ```
 
-Meshes are built from samples in a **render-only** system; simulation never depends on `Mesh` assets.
+Prefer `ChunkCoord` as the natural key for chunk data. Do not invent speculative entity-like registries in M02.
 
-**Boundary behaviour (proposal):** Clamp to edge height for continuous queries; return an explicit error or sentinel for “outside playable” when needed by gameplay later. Document and test both.
-
-**Determinism:** Same grid + same query → same height on all platforms. Avoid platform-dependent noise unless seeded and fixed-point.
-
----
-
-## 4. Camera architecture
-
-### Goals
-
-- Desktop: pan, orbit, zoom.
-- Mobile: pan, pinch-zoom, rotate (two-finger).
-- Input via existing `ActionState` / `TouchState` (extend actions; do not fold multi-touch into single-shot actions).
-- Camera movement is presentation-only; does not drive simulation state.
-
-### Proposal
-
-- Keep the single `Camera3d` entity; add a small control component/resource, e.g. `WorldCameraController { focus: WorldPos, distance: f32, yaw: f32, pitch: f32 }`.
-- Desktop mapping (illustrative):
-  - Middle mouse / right-drag → orbit (yaw/pitch).
-  - WASD / edge pan / middle-drag → pan focus in XZ.
-  - Wheel → zoom distance (exponential or linear; clamp).
-- Mobile: derive gestures from `TouchState` (two contacts → pinch scale + midpoint pan + relative angle for rotate). Gesture recognition stays in a presentation system; raw `TouchState` remains the source of truth from M01.
-- Convert focus `WorldPos` → `Transform` each frame (or when dirty).
-- No simulation system reads the controller.
-
-**Alternatives**
-
-| Option | Notes |
-|--------|--------|
-| Custom controller (recommended) | Full control, matches existing input style |
-| Bevy pan-orbit examples / third-party | Faster start; dependency or copy risk; may not match touch model |
-
-**Recommended:** Custom, thin controller wired to M01 input. No new dependency.
-
----
-
-## 5. Selection and spatial queries
-
-### Interfaces (illustrative)
+### Selection result (presentation layer)
 
 ```rust
-/// Result of picking a point on the terrain / ground plane.
+/// Presentation-side pick result. Lives outside `world`.
 pub struct WorldPick {
     pub world: WorldPos,
     pub cell: Option<CellCoord>,
     pub hit_terrain: bool,
 }
 
-pub fn screen_to_ground(
-    camera: &Camera,
-    camera_transform: &GlobalTransform,
-    viewport_pos: Vec2,
-    sampler: &impl HeightSampler,
-) -> Option<WorldPick>;
-
-/// Future extension points (stubs only in M02)
-pub trait SpatialQuery {
-    fn entities_in_radius(&self, center: WorldPos, radius_m: f64) -> impl Iterator<Item = Entity>;
-    // roads, buildings, zoning later
-}
+// screen_to_ground uses Bevy Camera + GlobalTransform + HeightSampler
+// and returns Option<WorldPick> or Result<..., PickError>.
+// No Entity in this API for M02.
 ```
 
-- Use `Camera::viewport_to_world` → ray → intersect heightfield or y=0 plane.
-- Selection state is a resource updated from pointer / primary touch; gameplay systems (future) consume authoritative positions, not screen coords.
-- Keep selection logic free of road/building types; only stable position/cell APIs in M02.
+Spatial queries against roads/buildings are **out of scope** for M02; do not stub generic query traits that imply ECS integration.
 
 ---
 
-## 6. Chunking and scalability
+## 4. Terrain data
 
-### Chunk coordinate model
+### 4.1 Goals
+
+- Height sampling with defined, testable behaviour.
+- Independent of rendered meshes (meshes are derived views).
+- Clear ownership of samples vs cells; consistent neighbours; no mesh seams from policy alone.
+
+### 4.2 Alternatives
+
+| Option | Storage | Pros | Cons |
+|--------|---------|------|------|
+| A. Chunked uniform grid | Dense per chunk | Simple, cache-friendly | Memory scales with area × resolution |
+| B. Sparse map | Hash-backed | Memory for sparse maps | Neighbour complexity |
+| C. Procedural only | Seed | Tiny memory | Editability; cross-platform FP |
+
+**Recommended for M02 prototype:** Option A.
+
+### 4.3 Sample ownership vs cell ownership (F-04)
+
+- A **cell** is a half-open interval in XZ of size `terrain_sample_spacing_m` (see §6.1).
+- A **sample** is a height value at a grid point (corner of cells).
+- Each chunk of horizontal extent `chunk_extent_m` owns an interior set of cells `[min, max)` in chunk space.
+- **Shared edge samples:** Adjacent chunks both need the height on the shared boundary so each can interpolate and build a mesh without reading the neighbour at runtime.
+
+**Recommended policy (explicit, testable):**
+
+1. Store samples on a **closed** grid per chunk: for `N` intervals along an axis, store `N + 1` samples (include both min and max edges).
+2. On the shared boundary between chunk A (lower index) and chunk B, **both** store the same height values (duplicated edge samples). Writer authority: the chunk with the lexicographically smaller `ChunkCoord` (or a documented rule) is the source of truth when generating or editing; the neighbour copies the edge.
+3. **Ghost/border samples:** The `+1` edge samples are exactly the ghost row/column needed for bilinear sampling and mesh skirts inside the chunk without cross-chunk reads during sampling.
+4. **Neighbour consistency:** After any edit to an edge sample, the duplicate on the neighbour must be updated in the same logical transaction (M02 may only support static data; still define the rule).
+5. **Mesh seam prevention:** Identical edge sample values + identical triangulation order along the shared edge ⇒ positions match. Normals may still differ unless a shared normal policy is added later; M02 can accept normal discontinuities if positions match.
+6. **Sampling at exact chunk boundaries:** `height_at` uses the closed sample grid; a query exactly on a boundary is defined and returns the shared sample value (or bilinear result using that sample). No ambiguity between “left” and “right” chunk for the scalar height.
+
+### 4.4 Outside-bounds behaviour (resolve clamp vs error)
+
+Split APIs by intent:
+
+| API | Outside terrain horizontal bounds |
+|-----|-----------------------------------|
+| `height_at_checked` | Returns `Err(WorldCoordError::OutOfTerrainBounds)` |
+| `height_at_clamped` | Clamps XZ to the valid sample rectangle, then samples (documented continuous extension) |
+
+Do not provide a single ambiguous `height_at` that sometimes clamps and sometimes errors. Call sites choose. Tests cover both.
+
+Vertical datum: samples are absolute Y in metres relative to the terrain elevation datum (§2.4). Queries do not “fail” for extreme Y; Y is the result, not an input domain for heightfields.
+
+### 4.5 Storage `f32` vs sampling `f64` (F-04)
+
+- **Store** heights as `f32` (metres) per sample to control memory.
+- **Promote** to `f64` when reading for interpolation and when returning from the sampler API so intermediate bilinear math matches authoritative `WorldPos` precision.
+- Interpolation algorithm (e.g. bilinear) is defined in `f64`. Results are **not** claimed bitwise identical across platforms (§7).
+
+Illustrative interface:
 
 ```rust
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ChunkCoord {
-    pub x: i32,
-    pub z: i32,
-}
+pub struct TerrainBounds { /* min/max XZ in global metres */ }
 
-impl ChunkCoord {
-    pub fn from_world(pos: WorldPos, chunk_size_m: f64) -> Self { /* div_euclid */ }
-    pub fn neighbors(self) -> [ChunkCoord; 8] { /* ... */ }
+pub struct HeightGrid { /* chunked or flat; sample spacing; bounds; f32 samples */ }
+
+impl HeightGrid {
+    pub fn height_at_checked(&self, x: f64, z: f64) -> Result<f64, WorldCoordError>;
+    pub fn height_at_clamped(&self, x: f64, z: f64) -> f64;
+    pub fn bounds(&self) -> TerrainBounds;
 }
 ```
 
-Negative coords supported via Euclidean division.
-
-### Chunk size trade-offs
-
-| Size (m) | Cells @ 1 m | Memory (height f32) | Typical use |
-|----------|-------------|---------------------|-------------|
-| 64 | 4k | ~16 KiB | Fine streaming, more churn |
-| 128 | 16k | ~64 KiB | Balanced prototype |
-| 256 | 65k | ~256 KiB | Fewer chunks, coarser load |
-| 512 | 262k | ~1 MiB | Large maps, heavier spikes |
-
-**Recommended starting point:** 128 m or 256 m chunks for the M02 prototype; measure load/unload and sample cost. Cell size for terrain can differ from zoning cell size later.
-
-### Boundary ownership
-
-- Each chunk owns samples for `[min, max)` in XZ; neighbour lookup uses explicit `ChunkCoord` arithmetic.
-- Shared edges: define owner (e.g. min-x, min-z owns boundary) to avoid double work when stitching meshes.
-
-### Streaming lifecycle (prototype only)
-
-States: Unloaded → Loading → Ready → Unloading. Camera focus drives a “desired set” of chunks; a system loads/unloads with a budget per frame. No async asset pipeline required for height grids in M02 (in-memory generation or static test map).
-
-### Memory / performance
-
-- Budget: e.g. max N resident chunks; document measured resident set.
-- Avoid allocating meshes for unloaded chunks.
-- Simulation (future) should key off chunk coords, not mesh entities.
-
-### Benchmark methodology (required for acceptance)
-
-- Synthetic map of known size (e.g. 4 km × 4 km).
-- Metrics: chunk load time (µs), resident memory, height sample throughput (samples/s), frame time with K chunks visible, camera pan across boundaries.
-- Tools: existing diagnostics + simple timers; no new deps unless justified.
-- Record numbers in the milestone notes; do not claim “scales” without data.
+Prefer a concrete type in M02 over a trait object unless a second backend appears.
 
 ---
 
-## 7. Module boundaries and dependency direction
+## 5. Input and camera integration (F-05)
 
-Proposed layout (illustrative; not created in this task):
+### 5.1 Audit of actual M01 `src/input/mod.rs`
+
+What exists today:
+
+- `DesktopAction`: `RequestExit`, `PrimaryPointer`, `SecondaryPointer` only.
+- `ActionState`: per-frame `just_pressed` / `pressed` / `just_released` for those actions.
+- Mapping from `ButtonInput<KeyCode>` and `ButtonInput<MouseButton>` only (Escape, Left, Right by default).
+- `TouchState`: contacts by Bevy touch `id`, with position and window; edges `just_started` / `just_ended` / `just_canceled`.
+- **No** keyboard axis state (WASD), **no** mouse motion / cursor position delta, **no** mouse wheel, **no** accumulated pointer drag vector, **no** gesture recognizer.
+
+Therefore M02-C **cannot** assume continuous camera input is already available from `ActionState`.
+
+### 5.2 Missing input contracts for M02-C (document only; do not implement here)
+
+These are gaps to fill in implementation slices, not present APIs:
+
+**Desktop continuous input**
+
+- Key held axes (e.g. forward/back/left/right) or a small `CameraInput` resource updated each frame.
+- Pointer position in viewport pixels (from Bevy window/cursor APIs).
+- Pointer delta (motion while button held) for orbit/pan.
+- Wheel scroll delta for zoom.
+
+**Multi-touch gestures**
+
+- A **separate** gesture layer that reads `TouchState` and produces high-level events/deltas: pan (1-finger or midpoint), pinch scale, two-finger rotation.
+- Must not mutate or replace `TouchState`; raw contacts remain the source of truth from M01.
+- Gesture recognition stays out of the camera controller core so it can be tested and replaced.
+
+**Camera controller input interface (illustrative)**
+
+```rust
+/// Presentation-only, filled by input systems; read by camera controller.
+pub struct CameraControlInput {
+    pub pan_xz: Vec2,          // m/s or frame delta in focus space — units TBD in impl
+    pub orbit_yaw_pitch: Vec2, // radians delta
+    pub zoom_delta: f32,       // multiplicative or additive — TBD
+    // no Bevy Entity; no world mutation
+}
+```
+
+Desktop and mobile systems both write into this (or an equivalent) after interpreting raw devices/gestures.
+
+### 5.3 Camera architecture
+
+- Single `Camera3d` entity; presentation component/resource e.g. `WorldCameraController { focus: WorldPos, distance: f32, yaw: f32, pitch: f32 }`.
+- Controller reads `CameraControlInput` (or equivalent), updates focus/angles, writes `Transform`.
+- Does **not** write authoritative simulation state.
+- Desktop pan/orbit/zoom and mobile pan/pinch/rotate are both in scope for the milestone eventually; desktop path first is acceptable.
+
+**Alternatives:** custom (recommended) vs copying Bevy examples / third-party crates (dependency cost; touch mismatch).
+
+---
+
+## 6. Chunking, scale parameters, and benchmarks (F-07)
+
+### 6.1 Independent scale parameters
+
+These must not be conflated:
+
+| Parameter | Meaning | Typical M02 test values (illustrative only) |
+|-----------|---------|-----------------------------------------------|
+| `chunk_extent_m` | World-space side length of one chunk in XZ | 64, 128, 256, 512 |
+| `terrain_sample_spacing_m` | Distance between adjacent height samples | 1, 2, 4, 8 |
+| `zoning_cell_size_m` | Discrete gameplay/zoning grid (future) | e.g. 8; **not required in M02** |
+
+`WorldConfig` (illustrative) should carry all three separately when zoning exists; M02 may omit zoning.
+
+### 6.2 Corrected memory examples
+
+Assume:
+
+- Sample spacing = **1 m**
+- Edge convention = **N intervals ⇒ N+1 samples** per axis (shared edges duplicated)
+- Height = `f32` (4 bytes)
+
+| Chunk extent | Intervals/axis | Samples/axis | Samples/chunk | Height memory/chunk |
+|--------------|----------------|--------------|---------------|---------------------|
+| 64 m | 64 | 65 | 4 225 | ≈ 16.5 KiB |
+| 128 m | 128 | 129 | 16 641 | ≈ 65 KiB |
+| 256 m | 256 | 257 | 66 049 | ≈ 258 KiB |
+| 512 m | 512 | 513 | 263 169 | ≈ 1.00 MiB |
+
+If sample spacing is 2 m, intervals and memory drop by roughly 4× (still with +1 edge). Always state spacing and edge convention when quoting memory.
+
+### 6.3 Chunk coordinate and boundary ownership
+
+- `ChunkCoord` from world via Euclidean division by `chunk_extent_m`.
+- Chunk `c` covers half-open world range  
+  `[c.x * extent, (c.x + 1) * extent) × [c.z * extent, (c.z + 1) * extent)`  
+  in XZ, with **closed** sample storage including the max edge (duplicated with neighbour).
+- Negative indices supported; tested.
+
+### 6.4 Streaming lifecycle (prototype)
+
+Unloaded → Loading → Ready → Unloading. Desired set from camera focus; per-frame budget. In-memory test maps are enough for M02.
+
+### 6.5 Benchmark matrix (no preferred size without evidence)
+
+Do **not** pre-select 128 m or 256 m as “the” size. M02-E should run a small matrix and record results:
+
+| chunk_extent_m | sample_spacing_m | Map extent | Metrics |
+|----------------|------------------|------------|---------|
+| 64 | 1 | ≥ 2 km × 2 km | load/unload µs; resident chunks; sample throughput; frame time static + pan across ≥ 4 boundaries |
+| 128 | 1 | same | same |
+| 256 | 1 | same | same |
+| 128 | 2 | same | same (spacing sensitivity) |
+
+Tools: existing diagnostics + simple timers. **No invented numbers.** Pass criterion for the milestone: matrix executed and numbers recorded in notes; not a hard FPS target.
+
+---
+
+## 7. Determinism (F-06)
+
+Distinguish two claims:
+
+| Claim | M02 stance |
+|-------|------------|
+| **Data/query determinism** | Same height grid bytes + same query inputs ⇒ same algorithm path; results match within a documented tolerance on a given platform |
+| **Bitwise cross-platform determinism** | **Not claimed** for `f64` bilinear (or any FP interpolation). Different libc/CPU/FMA can change ULPs |
+
+**Proposed measurable tolerances for M02 tests**
+
+- Exact equality for samples read at grid points (after `f32` → `f64` promotion).
+- Bilinear at cell centres / known fractions: absolute error ≤ `1e-4` m relative to a reference computed in the test (or ≤ 1 ULP of the `f32` storage scale at that height)—pick one bound and use it consistently in tests.
+- Round-trip `WorldPos` → `try_to_bevy_vec3` → `from_bevy_vec3`: document max absolute error at 0, 1 km, 10 km; assert within that envelope.
+
+Fixed-point or integer height storage is **deferred** unless owner requires strict cross-platform bitwise identity in M02 (not justified by current scope).
+
+---
+
+## 8. Module boundaries and dependency direction
 
 ```
 src/
-  world/           # authoritative types only
-    mod.rs         # WorldPos, CellCoord, ChunkCoord, WorldBounds
-    height.rs      # HeightSampler trait + HeightGrid
-    chunk.rs       # ChunkCoord helpers, optional ChunkStore
-  camera/          # presentation
-    mod.rs         # WorldCameraController, systems
-  selection/       # presentation + thin conversion to WorldPos
-    mod.rs
-  app/             # wires plugins; depends on world, camera, selection
+  world/          # NO Bevy dependency
+    mod.rs        # WorldPos, CellCoord, ChunkCoord, errors, bounds
+    height.rs     # HeightGrid, sampling APIs
+    chunk.rs      # ChunkCoord helpers, optional in-memory store
+  camera/         # Bevy + world + input contracts
+  selection/      # Bevy + world (picks only; no Entity in world APIs)
+  input/          # existing M01; extended later for continuous/gesture contracts
+  app/            # composition root
 ```
 
-Dependency direction:
-
-- `world` has **no** dependency on Bevy rendering, camera, or input.
-- `camera` and `selection` depend on `world` + Bevy + existing `input`.
-- Simulation (future) depends on `world` only.
-- Rendering systems depend on `world` for data, never the reverse.
-
----
-
-## 8. Proposed Rust types and public API (illustrative only)
-
-See snippets above. Additional sketch:
-
-```rust
-#[derive(Resource, Debug)]
-pub struct WorldConfig {
-    pub cell_size_m: f64,
-    pub chunk_size_m: f64,
-    pub playable_half_extent_m: f64, // e.g. 8000.0
-}
-
-#[derive(Resource)]
-pub struct ActiveHeightMap(pub Arc<dyn HeightSampler + Send + Sync>); // or concrete type in M02
-```
-
-Prefer concrete types in M02 over trait objects unless multiple backends appear.
+- `world` → std only (or minimal pure math).
+- Presentation modules depend on `world`, never the reverse.
+- Future simulation depends on `world` only.
 
 ---
 
 ## 9. Test strategy
 
-| Area | Tests |
-|------|--------|
-| Coordinate conversion | `WorldPos` ↔ `CellCoord` / `ChunkCoord` at origin, positive, **negative**, and near boundaries |
-| Precision | Round-trip `f64` → `f32` → `f64` error bounds at 0, 1 km, 10 km |
-| Height | Deterministic sample at known grid points; bilinear continuity; outside-bounds policy |
-| Camera | Controller updates focus/distance from synthetic input; no sim resource mutation |
-| Selection | Screen centre → known ground point; miss when ray misses terrain |
-| Chunks | Neighbour set; load set around focus; negative chunk indices |
+| Area | Coverage |
+|------|----------|
+| Coordinates | `try_new` rejects non-finite; size validation; Euclidean floor across negative/positive/zero; integer overflow paths |
+| f64↔f32 | Overflow error; round-trip error envelope at 0 / 1 km / 10 km |
+| Origins | Map-local + global composition documented/tested for test maps |
+| Height | Grid-point exactness; bilinear tolerance; `height_at_checked` vs `height_at_clamped`; exact boundary sample consistency between neighbour chunks |
+| Chunks | Neighbours; negative indices; desired set around focus |
+| Camera / selection | Controller does not mutate world resources; pick returns `WorldPos` without requiring `Entity` |
 
-Headless unit tests only for pure logic; no GPU requirement for coordinate/height/chunk tests. Integration tests that need a camera can use MinimalPlugins + manual `Camera` setup where feasible.
+Headless unit tests for pure `world` logic. No GPU required for coordinate/height/chunk tests.
 
 ---
 
 ## 10. Performance benchmark plan
 
-Measurable metrics for the M02 prototype:
+See §6.5 matrix. Metrics to record (not invent):
 
-1. Height samples/s (batch of 10k random queries).
+1. Height sample throughput (queries/s) for checked and clamped paths.
 2. Chunk load/unload wall time for 1 / 9 / 25 chunks.
-3. Frame time (ms) with static camera and with continuous pan across chunk boundaries (diagnostics enabled).
-4. Resident chunk memory (process RSS or explicit allocator accounting if easy).
+3. Frame time with static camera and with pan across boundaries (diagnostics on).
+4. Resident memory estimate (explicit sample buffers and/or process RSS).
 
-Pass criteria for “scale assumptions benchmarked”: numbers recorded for at least one map size ≥ 2 km × 2 km and one camera path that crosses ≥ 4 chunk boundaries. No hard FPS target in M02; evidence only.
+Acceptance: matrix run and numbers written down; no performance claim beyond the data.
 
 ---
 
-## 11. Risks, unresolved questions, owner decisions
+## 11. Risks, owner decisions, unresolved items
 
 ### Decisions requiring owner approval
 
-1. **World unit:** Confirm 1 unit = 1 metre (or alternate).
-2. **Origin placement:** Map centre vs corner.
-3. **Authoritative precision:** `f64` vs pure `f32` vs fixed-point for M02.
-4. **Playable map extent** target for the prototype and for “large-world” claims.
-5. **Whether an ADR is required** before coding M02-A (recommended for coordinate + precision choices).
-6. **Chunk size** default for the first prototype.
-7. **Z-up vs Y-up** if any external tool chain is planned soon.
+1. World unit = 1 metre (or alternate).
+2. Global origin placement convention for the first playable maps (centre vs corner of playable AABB).
+3. Authoritative precision: confirm `f64` positions + `f32` samples for M02.
+4. Playable half-extent target for prototype vs “large-world” marketing claims.
+5. Whether an ADR is mandatory before M02-A (recommended for unit + precision + origin).
+6. Outside-bounds default policy preference for gameplay-facing code later (checked vs clamped); both APIs exist.
+7. Whether strict cross-platform bitwise determinism is required in M02 (default: **no**).
+8. Z-up only if external tooling demands it.
 
 ### Risks
 
-- Silent product-scale assumptions (map size, cell size) leaking into types.
-- Introducing floating origin or a crate too early.
-- Camera or selection systems writing into simulation state.
-- Negative-coordinate bugs in chunk/cell math.
-- Mesh generation accidentally becoming the source of truth for height.
+- Collapsing map-local into global origin during load.
+- Silent FP wrap/saturation in conversions.
+- Mesh code treated as height source of truth.
+- Camera work blocked on missing continuous input contracts.
+- Premature generic spatial-query / Entity-coupled APIs.
 
-### Unresolved questions
+### Unresolved technical uncertainty
 
-- Exact zoning cell size vs terrain sample spacing (can differ).
-- Whether height edits are required in M02 or only static/test maps.
-- Mobile gesture feel targets (sensitivity, inertia)—defer to UX pass.
+- Exact triangulation/normal policy for mesh seams beyond matching positions (can be deferred past M02 height tests).
+- Whether height **editing** is in M02 or only static/test grids.
+- Final units for `CameraControlInput` deltas (metres vs normalised); decide at M02-C implementation with tests.
 
 ---
 
-## 12. Proposed implementation breakdown (M02-A … M02-E)
+## 12. Implementation breakdown (M02-A … M02-E)
 
-Only after this document is reviewed and approved.
+Only after **another** independent review and **explicit owner approval** of this revised proposal.
 
 | Slice | Content | Acceptance criteria | Dependencies |
 |-------|---------|---------------------|--------------|
-| **M02-A** | Coordinate types, conversion, bounds, unit tests (incl. negatives) | Tests green; docs for unit/origin/precision; no rendering | Owner approval of §2 |
-| **M02-B** | Height grid + `HeightSampler`; deterministic samples; boundary tests | Interface stable; independent of meshes | M02-A |
-| **M02-C** | Camera controller (desktop pan/orbit/zoom) using M01 input | Explorable test scene; camera does not touch sim state | M02-A, existing input |
-| **M02-D** | Screen → world pick; selection resource; basic spatial query stub | Pick tests; future-ready API without roads/buildings | M02-A/B, camera |
-| **M02-E** | Chunk coord model, load set around focus, benchmark harness + numbers | Benchmarks recorded; negative chunks; streaming lifecycle prototype | M02-A/B |
+| **M02-A** | `WorldPos` / `CellCoord` / `ChunkCoord`, checked APIs, errors, origin documentation, unit tests (non-finite, negatives, overflow, f32 limits) | Tests green; no Bevy types in `world`; no rendering | Owner approval of this doc |
+| **M02-B** | `HeightGrid`, sample ownership rules, checked/clamped sampling, boundary consistency tests, f32 store / f64 sample | Independent of meshes; tolerances documented | M02-A |
+| **M02-C** | Continuous input contracts + desktop camera controller; optional gesture layer reading `TouchState` | Explorable scene; camera does not mutate authoritative world; input gaps from §5.1 closed or explicitly scoped | M02-A, input extensions |
+| **M02-D** | Screen→ground pick via Bevy `Camera::viewport_to_world` + height; `WorldPick` without domain `Entity` | Pick tests; no generic Entity spatial trait | M02-A/B, camera |
+| **M02-E** | Chunk store lifecycle prototype; **benchmark matrix** §6.5 executed and recorded | Numbers in notes; negative chunks; independent scale params | M02-A/B |
 
-Mobile gesture mapping can land in M02-C as a follow-up or a thin M02-C2 once desktop path is solid. Touch remains based on `TouchState`.
-
-Do **not** open an implementation PR for M02-A until owner approval of this proposal (and any required ADR).
+Do **not** open an implementation PR for M02-A until this revised proposal passes independent review and owner approval.
 
 ---
 
 ## 13. ADR recommendation
 
-Propose a short ADR **before** M02-A lands:
+Before M02-A code lands, propose ADR:
 
-- **Title:** World coordinate system, unit, and precision for M02+
-- **Context:** Bevy Y-up RH; city-scale metres; sim vs presentation split.
-- **Decision:** Y-up aligned with Bevy; 1 m unit; `f64` authoritative / `f32` presentation; no floating origin in M02.
-- **Consequences:** Conversion helpers required; revisit if map size or measured precision demands grids/floating origin.
+- **Title:** World coordinate system, unit, precision, and origins for M02+
+- **Context:** Bevy Y-up RH; city-scale metres; sim vs presentation; map-local vs global.
+- **Decision:** Y-up aligned with Bevy; 1 m unit; `f64` positions / `f32` samples / `f32` presentation; explicit map_origin; no floating origin in M02; tolerance-based determinism only.
+- **Consequences:** Checked conversion APIs; revisit floating origin or fixed-point only with evidence.
 
 Format per `docs/adr/README.md`.
 
 ---
 
-## Handoff summary
+## Review findings map (this revision)
 
-| Item | Value |
-|------|--------|
-| Starting HEAD | `facd162b0d3e7614484adaf7a5ee9f3837ad122c` |
-| Final HEAD (after this doc commit) | *to be filled by push* |
-| Files changed | `docs/architecture/M02-WORLD-DESIGN.md` (this file) |
-| Research sources | Bevy 0.19 Transform/Camera3d docs and coordinate discussions; Cities: Skylines map scale wiki; big_space (deferred); project AGENTS/README/OVERVIEW/DEVELOPMENT/MILESTONES/M02 |
-| Alternatives considered | Y-up vs Z-up; f32 vs f64 vs fixed; dense vs sparse vs procedural height; custom vs third-party camera; chunk sizes 64–512 m; floating origin now vs later |
-| Recommended decisions | Bevy-aligned Y-up; 1 m; f64 auth / f32 present; dense chunked height; custom camera on M01 input; no new deps; no floating origin in M02 |
-| Owner approval needed | Unit, origin, precision, map extent, ADR, chunk default, Z-up if tooling requires |
-| Risks | Scale assumptions, early deps, sim/presentation bleed, negative coords |
+| Finding | Section(s) addressed |
+|---------|----------------------|
+| F-01 Domain / Bevy boundary | §3, §5 selection API, §8, §12 M02-D |
+| F-02 Safe coordinate APIs | §2.5 |
+| F-03 Coordinate origins | §2.4 |
+| F-04 Terrain samples / boundaries | §4.3, §4.4, §4.5 |
+| F-05 Input/camera integration | §5.1, §5.2, §5.3, §12 M02-C |
+| F-06 Determinism | §7 |
+| F-07 Independent scale parameters | §6.1–§6.5, corrected memory table |
 
-**Next step:** Owner review. After approval (and optional ADR), implement M02-A only.
+**Next step:** Independent re-review and owner approval. No M02-A implementation until then.
