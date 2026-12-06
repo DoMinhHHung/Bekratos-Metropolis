@@ -28,11 +28,12 @@ impl Plugin for RuntimeDiagnosticsPlugin {
             LogDiagnosticsPlugin::default(),
         ))
         .init_resource::<FixedTickCounter>()
-        // Cumulative counter: no history (do not average a monotonic count).
+        // Cumulative monotonic counter: no history, no smoothing.
         .register_diagnostic(
             Diagnostic::new(FIXED_TICK_COUNT)
                 .with_suffix(" ticks")
-                .with_max_history_length(0),
+                .with_max_history_length(0)
+                .with_smoothing_factor(0.0),
         )
         .add_systems(FixedUpdate, increment_fixed_tick_counter);
     }
@@ -150,7 +151,7 @@ mod tests {
     }
 
     #[test]
-    fn fixed_tick_diagnostic_has_zero_history() {
+    fn fixed_tick_diagnostic_configured_as_cumulative_counter() {
         let mut app = headless_with_diagnostics();
         app.update();
 
@@ -158,7 +159,11 @@ mod tests {
         let diag = store
             .get(&FIXED_TICK_COUNT)
             .expect("fixed_tick_count must be registered");
-        assert_eq!(diag.history_len(), 0);
+        assert_eq!(
+            diag.get_max_history_length(),
+            0,
+            "cumulative FIXED_TICK_COUNT must configure max history length 0"
+        );
     }
 
     #[test]
@@ -169,11 +174,7 @@ mod tests {
         let store = app.world().resource::<DiagnosticsStore>();
         assert!(store.get(&FrameTimeDiagnosticsPlugin::FPS).is_some());
         assert!(store.get(&FrameTimeDiagnosticsPlugin::FRAME_TIME).is_some());
-        assert!(
-            store
-                .get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT)
-                .is_some()
-        );
+        assert!(store.get(&FrameTimeDiagnosticsPlugin::FRAME_COUNT).is_some());
         assert!(store.get(&FIXED_TICK_COUNT).is_some());
     }
 
